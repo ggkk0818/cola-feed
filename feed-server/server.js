@@ -15,7 +15,11 @@ const { createFoodClientRouter } = require('./src/routes/foodClientRoutes');
 
 const app = express();
 const config = loadConfig();
-const { port, udpPort, dataDir, weather } = config;
+const { port, udpPort, dataDir, weather, trustProxy } = config;
+
+// 经 Caddy/frp 等反向代理访问时，真实客户端 IP 由 X-Forwarded-For 携带。
+// 只有信任代理地址后，Express 的 req.ip 才会采用它（配置项见 TRUST_PROXY）。
+app.set('trust proxy', trustProxy);
 
 const feedService = new FeedService({
   dataDir,
@@ -123,8 +127,12 @@ async function bootstrap() {
   clientService.start();
 
   app.listen(port, () => {
+    const trustProxyLabel =
+      trustProxy === false ? 'disabled' : String(trustProxy);
     // eslint-disable-next-line no-console
-    console.log(`feed-server started on http://localhost:${port}`);
+    console.log(
+      `feed-server started on http://localhost:${port} (trust proxy: ${trustProxyLabel})`
+    );
   });
 }
 

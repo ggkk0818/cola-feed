@@ -262,6 +262,8 @@ docker compose up -d --build
 
 Weather is disabled in Docker by default; add the `WEATHER_*` variables to the `environment:` block of `docker-compose.yml` to enable it.
 
+The container uses host networking (`network_mode: host`), so no port mappings are declared: the service listens directly on the host's `3000` (HTTP) and `6113` (UDP). If the host firewall is enabled, allow those ports yourself, and prefer limiting them to loopback and the LAN rather than the public internet.
+
 ### 2. Prepare the gateway SD card
 
 ```bash
@@ -320,6 +322,7 @@ Open the web UI and log in to view feeding records, feeding clients, and food cl
 | --- | --- | --- |
 | `PORT` | `3000` | HTTP port for the API and web UI |
 | `UDP_PORT` | `6113` | UDP discovery port (must match firmware) |
+| `TRUST_PROXY` | `loopback` | Trusted proxy ranges when running behind a reverse proxy or tunnel; controls whether `req.ip` uses `X-Forwarded-For`. Uses Express `trust proxy` syntax; `false` disables it; do not use `true`. With Docker bridge networking set it to `loopback, 172.16.0.0/12` |
 | `DATA_DIR` | `feed-server/data` | Directory for runtime JSON, including `feed-records.json`, `clients.json`, `users.json`, `foods.json`, `foodTypes.json`, and `foodClients.json` |
 | `WEATHER_API_BASE_URL` | empty | QWeather-compatible API base URL; weather is disabled when empty |
 | `WEATHER_API_KEY` | empty | API key |
@@ -460,6 +463,7 @@ The gateway also answers `/generate_204`, `/hotspot-detect.html`, `/connecttest.
 
 - The bundled web UI is Chinese-only; dates are formatted as `YYYY-MM-DD HH:mm:ss` in the server's local time zone (`TZ`, default `Asia/Shanghai` in Docker).
 - Web assets, API calls, and login redirects all use relative paths, so the UI can be deployed under a reverse-proxy subpath such as `/feed/`. The proxy must strip that prefix (for example `location /feed/ { proxy_pass http://feed-server:3000/; }`) and the browser must use a trailing slash; visiting `/feed` without it makes relative assets resolve one directory up.
+- Behind a reverse proxy or tunnel (Caddy + frp, etc.) the client IP arrives in `X-Forwarded-For`. The server trusts loopback only by default; adjust with `TRUST_PROXY`. If the proxy address is outside that range, `req.ip` falls back to the peer address (for example the Docker gateway), and the device IP stored in `foodClients.json` will be wrong too — with Docker bridge networking set `TRUST_PROXY` to `loopback, 172.16.0.0/12`.
 - Weather is entirely optional. Without it, displays show `--`/unknown icons and everything else keeps working.
 - Only the latest 6 records are pushed to devices; the server keeps 12.
 - The BLE link stays up during brief Wi-Fi drops (the gateway retries in the background), but is disabled in provisioning mode. The e-paper keeps showing its last snapshot, with the clock advancing from the last known server time.

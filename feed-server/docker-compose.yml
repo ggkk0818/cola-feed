@@ -2,17 +2,21 @@ services:
   feed-server:
     build:
       context: .
+      # 构建阶段的网络，与下面的运行时 network_mode 无关
       network: host
     container_name: feed-server
     restart: unless-stopped
+    # 使用宿主网络：容器直接占用宿主机的 3000 与 6113，
+    # 不再需要 ports 映射（host 模式下 ports 会被 Docker 忽略）。
+    network_mode: host
     environment:
       PORT: 3000
       UDP_PORT: 6113
       DATA_DIR: /app/data
       TZ: ${TZ:-Asia/Shanghai}
-    ports:
-      - "3000:3000"
-      - "6113:6113/udp"
+      # frpc 与容器同机，经 127.0.0.1:3000 连入，因此只信任回环；
+      # 客户端真实 IP 由 Caddy 写入 X-Forwarded-For。
+      TRUST_PROXY: "loopback"
     volumes:
       - feed_server_data:/app/data
 

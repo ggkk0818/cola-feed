@@ -262,6 +262,8 @@ docker compose up -d --build
 
 Docker 部署默认不启用天气；如需启用，请在 `docker-compose.yml` 的 `environment:` 中补充 `WEATHER_*` 变量。
 
+容器使用 host 网络（`network_mode: host`），因此不再声明端口映射，服务直接监听宿主机的 `3000`（HTTP）与 `6113`（UDP）。如果宿主机启用了防火墙，需要自行放行这两个端口，并建议只允许本机与局域网访问，不要对公网开放。
+
 ### 2. 准备网关 SD 卡
 
 ```bash
@@ -320,6 +322,7 @@ pio run -t upload
 | --- | --- | --- |
 | `PORT` | `3000` | API 与 Web 界面的 HTTP 端口 |
 | `UDP_PORT` | `6113` | UDP 发现端口（需与固件一致） |
+| `TRUST_PROXY` | `loopback` | 反向代理或隧道后信任的代理地址范围，决定 `req.ip` 是否采用 `X-Forwarded-For`；语法与 Express `trust proxy` 一致，`false` 表示关闭，不要使用 `true`。容器使用 bridge 网络时需设为 `loopback, 172.16.0.0/12` |
 | `DATA_DIR` | `feed-server/data` | 运行时 JSON 的存放目录，包括 `feed-records.json`、`clients.json`、`users.json`、`foods.json`、`foodTypes.json` 与 `foodClients.json` |
 | `WEATHER_API_BASE_URL` | 空 | QWeather 兼容接口地址；为空时关闭天气功能 |
 | `WEATHER_API_KEY` | 空 | 接口密钥 |
@@ -460,6 +463,7 @@ Web 登录页为 `/login.html`。页面先请求 `/api/auth/public-key`，再使
 
 - 内置 Web 界面仅提供中文；时间按服务器本地时区格式化为 `YYYY-MM-DD HH:mm:ss`（Docker 中 `TZ` 默认 `Asia/Shanghai`）。
 - Web 页面静态资源、API 请求与登录跳转均使用相对路径，可部署在反向代理子目录（如 `/feed/`）下。代理需要剥离该前缀（例如 `location /feed/ { proxy_pass http://feed-server:3000/; }`），并保证浏览器访问地址以 `/` 结尾；访问 `/feed`（无结尾斜杠）时相对资源会解析到上一级。
+- 部署在反向代理或隧道（Caddy + frp 等）之后时，客户端真实 IP 由 `X-Forwarded-For` 携带；服务默认只信任回环（`loopback`），可用 `TRUST_PROXY` 调整。代理地址不在信任范围内时，`req.ip` 会退化为对端地址（如 Docker 网关），记录到 `foodClients.json` 的设备 IP 也会随之失真：容器走 bridge 网络时需把 `TRUST_PROXY` 设为 `loopback, 172.16.0.0/12`。
 - 天气功能完全可选。未配置时屏幕显示 `--` 与未知图标，其余功能不受影响。
 - 下发给设备的是最近 6 条记录，服务端最多保留 12 条。
 - 短暂断网时网关会在后台重连，BLE 链路仍然可用；进入配网模式后 BLE 会被关闭。此时墨水屏继续显示最后一次的画面，时钟会基于最后一次服务端时间继续走时。
