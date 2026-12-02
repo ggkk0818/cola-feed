@@ -10,6 +10,35 @@ const ID_PATTERN = /^[0-9a-f]{32}$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const ALLOWED_IMAGE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png']);
 
+// Cover image header checks: PNG signature + IHDR, JPEG SOI + first marker.
+const IMAGE_HEADER_BYTES = 24;
+const PNG_SIGNATURE = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+]);
+
+// Page bitmap contract shared with epdf-viewer (src/modules/PdfStore.cpp,
+// src/config/Config.h and tools/README.md):
+//   [magic u8=0xE5][version u8=0x01][width u16 LE][height u16 LE]
+//   [reserved u16 LE=0][1bpp MSB-first row-major bitmap]
+const BIN_HEADER_BYTES = 8;
+const BIN_MAGIC = 0xe5;
+const BIN_VERSION = 0x01;
+const BIN_MAX_ROW_BYTES = 256;
+const BIN_MAX_WIDTH = 2048;
+const BIN_MAX_HEIGHT = 4096;
+const BIN_MAX_BYTES = 2 * 1024 * 1024;
+
+function readFileHead(filePath, byteLength) {
+  const descriptor = fs.openSync(filePath, 'r');
+  try {
+    const buffer = Buffer.alloc(byteLength);
+    const bytesRead = fs.readSync(descriptor, buffer, 0, byteLength, 0);
+    return buffer.subarray(0, bytesRead);
+  } finally {
+    fs.closeSync(descriptor);
+  }
+}
+
 class FoodServiceError extends Error {
   constructor(message, statusCode = 400, code = 'FOOD_ERROR') {
     super(message);
@@ -626,6 +655,10 @@ class FoodService {
     return name;
   }
 
+  /**
+   * Validates the uploaded cover image by its file header (not just the
+   * extension) and returns the canonical on-disk extension.
+   */
   detectImageExtension(file) {
     const originalExtension = path
       .extname(file.originalname || '')
@@ -636,34 +669,107 @@ class FoodService {
 
     let header;
     try {
-      const descriptor = fs.openSync(file.path, 'r');
-      const buffer = Buffer.alloc(8);
-      fs.readSync(descriptor, buffer, 0, buffer.length, 0);
-      fs.closeSync(descriptor);
-      header = buffer;
+      header = readFileHead(file.path, IMAGE_HEADER_BYTES);
     } catch (error) {
       throw new FoodServiceError('封面图读取失败');
     }
 
-    const isPng =
-      header[0] === 0x89 &&
-      header[1] === 0x50 &&
-      header[2] === 0x4e &&
-      header[3] === 0x47 &&
-      header[4] === 0x0d &&
-      header[5] === 0x0a &&
-      header[6] === 0x1a &&
-      header[7] === 0x0a;
-    if (isPng) {
+    if (
+      header.length >= PNG_SIGNATURE.length &&
+      header.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)
+    ) {
+      // The first chunk after the signature must be IHDR with sane
+      // dimensions, otherwise the file is truncated or malformed.
+      if (
+        header.length < IMAGE_HEADER_BYTES ||
+        header.toString('latin1', 12, 16) !== 'IHDR' ||
+        header.readUInt32BE(16) === 0 ||
+        header.readUInt32BE(20) === 0
+      ) {
+        throw new FoodServiceError('coverImageFile 内容不是有效的 png 图片');
+      }
+      if (originalExtension !== '.png') {
+        throw new FoodServiceError('coverImageFile 扩展名与文件内容不一致');
+      }
       return '.png';
     }
 
-    const isJpeg = header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff;
-    if (isJpeg) {
-      return '.jpg';
+    const isJpeg =
+      header.length >= 4 &&
+      header[0] === 0xff &&
+      header[1] === 0xd8 &&
+      header[2] === 0xff &&
+      header[3] >= 0xc0 &&
+      header[3] <= 0xfe;
+    if (!isJpeg) {
+      throw new FoodServiceError('coverImageFile 内容不是有效的 jpg 或 png 图片');
+    }
+    if (originalExtension === '.png') {
+      throw new FoodServiceError('coverImageFile 扩展名与文件内容不一致');
+    }
+    return '.jpg';
+  }
+
+  /**
+   * Validates a page bitmap with the same rules the device uses in
+   * PdfStore::readPageViewport (magic/version, dimensions, row width, and the
+   * exact header + bitmap size), plus the upload limits from UploadSession.
+   */
+  validateBinFile(file, fieldName) {
+    let fileSize;
+    let header;
+    try {
+      fileSize = fs.statSync(file.path).size;
+      header = readFileHead(file.path, BIN_HEADER_BYTES);
+    } catch (error) {
+      throw new FoodServiceError(`${fieldName} 读取失败`);
     }
 
-    throw new FoodServiceError('coverImageFile 内容不是有效的 jpg 或 png 图片');
+    if (header.length < BIN_HEADER_BYTES) {
+      throw new FoodServiceError(
+        `${fieldName} 文件头不完整，应为 ${BIN_HEADER_BYTES} 字节的页面头加 1bpp 位图`
+      );
+    }
+
+    const magic = header[0];
+    const version = header[1];
+    if (magic !== BIN_MAGIC || version !== BIN_VERSION) {
+      throw new FoodServiceError(
+        `${fieldName} 文件头无效：magic/version 应为 0xE5/0x01`
+      );
+    }
+
+    const width = header.readUInt16LE(2);
+    const height = header.readUInt16LE(4);
+    if (width === 0 || height === 0) {
+      throw new FoodServiceError(`${fieldName} 页面尺寸不能为 0`);
+    }
+    if (width > BIN_MAX_WIDTH || height > BIN_MAX_HEIGHT) {
+      throw new FoodServiceError(
+        `${fieldName} 页面尺寸 ${width}x${height} 超出上限 ${BIN_MAX_WIDTH}x${BIN_MAX_HEIGHT}`
+      );
+    }
+
+    const rowBytes = Math.ceil(width / 8);
+    if (rowBytes > BIN_MAX_ROW_BYTES) {
+      throw new FoodServiceError(
+        `${fieldName} 页面行宽 ${rowBytes} 字节超出上限 ${BIN_MAX_ROW_BYTES} 字节`
+      );
+    }
+
+    const expectedSize = BIN_HEADER_BYTES + rowBytes * height;
+    if (expectedSize > BIN_MAX_BYTES) {
+      throw new FoodServiceError(
+        `${fieldName} 页面数据 ${expectedSize} 字节超出上限 ${BIN_MAX_BYTES} 字节`
+      );
+    }
+    if (fileSize !== expectedSize) {
+      throw new FoodServiceError(
+        `${fieldName} 文件大小 ${fileSize} 字节与页面头声明的 ${width}x${height} 位图（应为 ${expectedSize} 字节）不一致`
+      );
+    }
+
+    return { width, height, rowBytes, totalBytes: fileSize };
   }
 
   generateFileBase(targetDir) {
@@ -715,6 +821,8 @@ class FoodService {
     }
 
     const imageExtension = this.detectImageExtension(imageFile);
+    this.validateBinFile(binFile, 'coverBinFile');
+    this.validateBinFile(smallBinFile, 'coverBinSmallFile');
     const month = formatYearMonth(new Date());
     const targetDir = path.join(this.foodImageDir, month);
     fs.mkdirSync(targetDir, { recursive: true });

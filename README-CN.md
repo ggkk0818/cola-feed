@@ -411,6 +411,7 @@ Web 登录页为 `/login.html`。页面先请求 `/api/auth/public-key`，再使
 - 辅食记录和辅食类型均使用逻辑删除：删除时写入 `isDel: 1`、`updateUser` 与 `updateTime`，列表接口只返回 `isDel: 0` 的记录后再分页。
 - 上传的图片与 bin 文件保存在 `data/static/foodimg/年-月/` 下，通过 `/static/foodimg/...` 访问；JSON 中保存的 URL 为不带前导斜杠的 `static/foodimg/...`，便于客户端按服务地址拼接。Docker 部署时该目录位于数据卷内。
 - `POST /api/foodTypes` 的 `name` 长度为 1-20 个字符；图片仅支持 jpg、jpeg、png；三个文件均为必填，单个文件最大 50MB。
+- 上传文件除扩展名外还会校验文件头：图片需为合法 PNG（签名 + IHDR 块）或 JPEG（SOI + 起始标记），且扩展名必须与内容一致；bin 文件按设备端 `PdfStore::readPageViewport` 的格式校验——8 字节页面头（magic `0xE5`、version `0x01`、宽高为 little-endian `uint16` 且非 0、宽 ≤ 2048、高 ≤ 4096、每行 ≤ 256 字节、总大小 ≤ 2MB），并要求文件大小恰好等于 `8 + ceil(width/8) * height`。
 - 删除辅食类型不会删除历史辅食记录：辅食记录中保存了名称与图片 URL 的快照。
 
 ### 辅食客户端

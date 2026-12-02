@@ -411,6 +411,7 @@ The web login page is `/login.html`. It first fetches `/api/auth/public-key`, en
 - Food records and types use logical deletion: deletion writes `isDel: 1`, `updateUser`, and `updateTime`; list endpoints filter to `isDel: 0` before paging.
 - Uploaded images and bin files live in `data/static/foodimg/YYYY-MM/` and are served from `/static/foodimg/...`. JSON stores URLs without a leading slash (`static/foodimg/...`) so clients can join them to the server base URL. In Docker this directory is inside the data volume.
 - `POST /api/foodTypes` accepts a `name` of 1-20 characters; images must be jpg, jpeg, or png; all three files are required and each is limited to 50MB.
+- Uploads are also checked by file header, not just extension: images must be a valid PNG (signature + IHDR chunk) or JPEG (SOI + first marker) whose extension matches the content; bin files are validated against the device-side `PdfStore::readPageViewport` format — an 8-byte page header (magic `0xE5`, version `0x01`, little-endian `uint16` width/height that are non-zero, width ≤ 2048, height ≤ 4096, ≤ 256 bytes per row, ≤ 2MB total) and a file size exactly equal to `8 + ceil(width/8) * height`.
 - Deleting a food type does not delete historical food records; each food item keeps a snapshot of the type name and image URLs.
 
 ### Food clients
