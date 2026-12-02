@@ -313,7 +313,7 @@ Wi-Fi credentials must be present in NVS under namespace `wifi_cfg` with keys `s
 
 ### 6. Feed the baby
 
-Open the web UI and log in to view feeding records, feeding clients, and food clients; record a feeding via `POST /api/feed` (the web UI no longer exposes a feed button). The server updates or creates the current record, pushes to all known devices immediately, and the e-paper refreshes within seconds.
+Open the web UI and log in to view feeding records, feeding clients, and food clients; record a feeding via `POST /api/feed` (the web UI no longer exposes a feed button; LAN calls are anonymous, external calls need a feed-admin token). The server updates or creates the current record, pushes to all known devices immediately, and the e-paper refreshes within seconds.
 
 ## Configuration
 
@@ -354,7 +354,7 @@ Open the web UI and log in to view feeding records, feeding clients, and food cl
 
 | Method | Path | Description |
 | --- | --- | --- |
-| `POST` | `/api/feed` | Record a feeding (creates a record, or extends the current one within 30 minutes) and trigger an immediate device sync; anonymous |
+| `POST` | `/api/feed` | Record a feeding (creates a record, or extends the current one within 30 minutes) and trigger an immediate device sync; anonymous from the LAN or localhost, external requests need a feed-admin (role 1/3) Bearer token |
 | `GET` | `/api/status` | Latest record and full history; requires an admin-type role |
 | `GET` | `/api/clients` | Discovered devices with heartbeat/update times and online flag; requires an admin-type role |
 | `GET` | `/api/auth/public-key` | PEM public key used to encrypt the login password |
@@ -398,7 +398,7 @@ The web login page is `/login.html`. It first fetches `/api/auth/public-key`, en
 - Login protection: 5 failed credential attempts from one IP within an hour block that IP for 2 hours; 20 failed attempts across all IPs within an hour block all logins for 2 hours. While blocked, login returns HTTP 429 with a `Retry-After` header (seconds) and `data` set to `{ "scope": "ip"|"global", "retryAfterSeconds": 7200 }`; already-issued tokens remain valid. State lives in `data/login-guard.json` and is loaded at startup. To unblock manually, stop the service and delete the file (or remove the relevant entries), then start it again. `LOGIN_GUARD_DISABLED=1` disables protection for emergencies.
 - `GET /api/status` and `GET /api/clients` require `Authorization: Bearer <token>` and an admin-type role (1, 3, or 5). Otherwise the server returns HTTP 401 with `reason` set to `UNAUTHORIZED` or `FORBIDDEN`.
 - Food endpoints (`/api/foods` and `/api/foodTypes`, both read and write) also require `Authorization: Bearer <token>` and allow roles 1, 4, and 5.
-- `POST /api/feed` stays anonymous so existing LAN callers keep working.
+- `POST /api/feed` depends on the source IP: private IPv4 ranges (10/8, 172.16/12, 192.168/16, 169.254/16), IPv6 unique-local (fc00::/7) and link-local (fe80::/10) addresses, and loopback stay anonymous; other external requests must send `Authorization: Bearer <token>` from an account with role 1 (administrator) or 3 (feed admin). Otherwise the server returns HTTP 401 (`reason` is `UNAUTHORIZED` or `FORBIDDEN`) and does not write a feeding record.
 - Web login tokens live in server memory and expire after 7 days by default; a restart invalidates them. Per-channel lifetimes are already modeled: after a future QR-code login verifies the user, call `issueToken(user, { channel: 'qr' })` for a 365-day token.
 - Food client tokens last one year. Only their SHA-256 digest is stored in `data/foodClients.json`, and sessions are restored automatically on restart. Deleting a client revokes its token immediately.
 - Accounts live in `data/users.json`. Roles: 1 administrator, 2 feed user, 3 feed admin, 4 food user, 5 food admin.
@@ -472,12 +472,12 @@ The gateway also answers `/generate_204`, `/hotspot-detect.html`, `/connecttest.
 
 - The bundled web UI is Chinese-only; dates are formatted as `YYYY-MM-DD HH:mm:ss` in the server's local time zone (`TZ`, default `Asia/Shanghai` in Docker).
 - Web assets, API calls, and login redirects all use relative paths, so the UI can be deployed under a reverse-proxy subpath such as `/feed/`. The proxy must strip that prefix (for example `location /feed/ { proxy_pass http://feed-server:3000/; }`) and the browser must use a trailing slash; visiting `/feed` without it makes relative assets resolve one directory up.
-- Behind a reverse proxy or tunnel (Caddy + frp, etc.) the client IP arrives in `X-Forwarded-For`. The server trusts loopback only by default; adjust with `TRUST_PROXY`. If the proxy address is outside that range, `req.ip` falls back to the peer address (for example the Docker gateway), and the device IP stored in `foodClients.json` will be wrong too — with Docker bridge networking set `TRUST_PROXY` to `loopback, 172.16.0.0/12`.
+- Behind a reverse proxy or tunnel (Caddy + frp, etc.) the client IP arrives in `X-Forwarded-For`. The server trusts loopback only by default; adjust with `TRUST_PROXY`. If the proxy address is outside that range, `req.ip` falls back to the peer address (for example the Docker gateway), and the device IP stored in `foodClients.json` will be wrong too — with Docker bridge networking set `TRUST_PROXY` to `loopback, 172.16.0.0/12`. The LAN/external decision for `/api/feed` uses the same `req.ip`: if the proxy address is not trusted, external requests are misclassified as LAN and skip authentication, so verify `TRUST_PROXY` before exposing the service to the internet.
 - Weather is entirely optional. Without it, displays show `--`/unknown icons and everything else keeps working.
 - Only the latest 6 records are pushed to devices; the server keeps 12.
 - The BLE link stays up during brief Wi-Fi drops (the gateway retries in the background), but is disabled in provisioning mode. The e-paper keeps showing its last snapshot, with the clock advancing from the last known server time.
 - The Wi-Fi AP password (`12345678`) and the provisioning RSA key pair are development defaults. Replace both before deploying outside a trusted network.
-- `/api/status` and `/api/clients` now require a Bearer token; `/api/feed` stays anonymous. Default accounts are `admin`/`admin` and `mom`/`mom`; replace them before deployment. The server is still designed for a trusted LAN, so do not expose it directly to the internet.
+- `/api/status` and `/api/clients` now require a Bearer token; `POST /api/feed` stays anonymous from the LAN and localhost but requires a feed-admin (role 1/3) token for external requests. Default accounts are `admin`/`admin` and `mom`/`mom`; replace them before deployment. The server is still designed for a trusted LAN, so do not expose it directly to the internet.
 
 ## License
 

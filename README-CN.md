@@ -313,7 +313,7 @@ pio run -t upload
 
 ### 6. 开始使用
 
-打开 Web 界面并登录后可查看喂奶记录、喂奶客户端与辅食客户端列表；记录喂奶请调用 `POST /api/feed`（Web 界面不再提供喂奶按钮）。服务器会更新或新建当前记录，立即推送到所有已知设备，墨水屏会在数秒内完成刷新。
+打开 Web 界面并登录后可查看喂奶记录、喂奶客户端与辅食客户端列表；记录喂奶请调用 `POST /api/feed`（Web 界面不再提供喂奶按钮，内网可直接调用，外网需携带喂奶管理员 token）。服务器会更新或新建当前记录，立即推送到所有已知设备，墨水屏会在数秒内完成刷新。
 
 ## 配置说明
 
@@ -354,7 +354,7 @@ pio run -t upload
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `POST` | `/api/feed` | 记录一次喂奶（30 分钟内复用当前记录）并立即触发设备同步；保持匿名可用 |
+| `POST` | `/api/feed` | 记录一次喂奶（30 分钟内复用当前记录）并立即触发设备同步；内网或本机保持匿名，外网请求需要喂奶管理员（角色 1/3）的 Bearer token |
 | `GET` | `/api/status` | 最新记录与完整历史；需要管理员类角色 |
 | `GET` | `/api/clients` | 已发现设备及其心跳/更新时间、在线状态；需要管理员类角色 |
 | `GET` | `/api/auth/public-key` | 获取登录密码加密用的 PEM 公钥 |
@@ -398,7 +398,7 @@ Web 登录页为 `/login.html`。页面先请求 `/api/auth/public-key`，再使
 - 登录保护：同一 IP 1 小时内 5 次“用户名或密码错误”会封禁该 IP 2 小时；所有 IP 1 小时内累计 20 次失败会暂停所有登录 2 小时。封禁期间登录接口返回 HTTP 429 与响应头 `Retry-After`（秒），响应体 `data` 为 `{ "scope": "ip"|"global", "retryAfterSeconds": 7200 }`，已签发的 token 仍然有效。状态保存在 `data/login-guard.json`，启动时自动加载；需要手动解封时，停止服务后删除该文件（或移除对应记录）再启动。`LOGIN_GUARD_DISABLED=1` 可应急关闭保护。
 - `GET /api/status`、`GET /api/clients` 需要请求头 `Authorization: Bearer <token>`，且账号 roles 含管理员类角色 1、3 或 5，否则返回 HTTP 401（`reason` 为 `UNAUTHORIZED` 或 `FORBIDDEN`）。
 - 辅食接口（`/api/foods`、`/api/foodTypes` 的读写）同样需要 `Authorization: Bearer <token>`，允许角色 1、4、5。
-- `POST /api/feed` 保持匿名可用，未登录也可以记录喂奶。
+- `POST /api/feed` 按来源 IP 区分：内网（10/8、172.16/12、192.168/16、169.254/16）、IPv6 唯一本地地址（fc00::/7）、IPv6 链路本地地址（fe80::/10）或本机回环调用保持匿名；其他外网请求必须携带 `Authorization: Bearer <token>`，且账号 roles 含角色 1（管理员）或 3（喂奶管理员），否则返回 HTTP 401（`reason` 为 `UNAUTHORIZED` 或 `FORBIDDEN`），且不会写入喂奶记录。
 - Web 登录 token 保存在服务端内存中，默认有效期 7 天，服务重启后失效。代码已按登录渠道预留有效期映射，后续扫码登录完成身份校验后可调用 `issueToken(user, { channel: 'qr' })` 获得 365 天有效期。
 - 辅食客户端 token 的有效期为一年；服务端只把它的 SHA-256 摘要保存到 `data/foodClients.json`，服务重启时会自动恢复会话。客户端被逻辑删除后 token 立即吊销。
 - 账号保存在 `data/users.json`，角色枚举：1 管理员、2 喂奶用户、3 喂奶管理员、4 辅食用户、5 辅食管理员。
@@ -472,12 +472,12 @@ Web 登录页为 `/login.html`。页面先请求 `/api/auth/public-key`，再使
 
 - 内置 Web 界面仅提供中文；时间按服务器本地时区格式化为 `YYYY-MM-DD HH:mm:ss`（Docker 中 `TZ` 默认 `Asia/Shanghai`）。
 - Web 页面静态资源、API 请求与登录跳转均使用相对路径，可部署在反向代理子目录（如 `/feed/`）下。代理需要剥离该前缀（例如 `location /feed/ { proxy_pass http://feed-server:3000/; }`），并保证浏览器访问地址以 `/` 结尾；访问 `/feed`（无结尾斜杠）时相对资源会解析到上一级。
-- 部署在反向代理或隧道（Caddy + frp 等）之后时，客户端真实 IP 由 `X-Forwarded-For` 携带；服务默认只信任回环（`loopback`），可用 `TRUST_PROXY` 调整。代理地址不在信任范围内时，`req.ip` 会退化为对端地址（如 Docker 网关），记录到 `foodClients.json` 的设备 IP 也会随之失真：容器走 bridge 网络时需把 `TRUST_PROXY` 设为 `loopback, 172.16.0.0/12`。
+- 部署在反向代理或隧道（Caddy + frp 等）之后时，客户端真实 IP 由 `X-Forwarded-For` 携带；服务默认只信任回环（`loopback`），可用 `TRUST_PROXY` 调整。代理地址不在信任范围内时，`req.ip` 会退化为对端地址（如 Docker 网关），记录到 `foodClients.json` 的设备 IP 也会随之失真：容器走 bridge 网络时需把 `TRUST_PROXY` 设为 `loopback, 172.16.0.0/12`。`/api/feed` 的内网/外网判定同样基于 `req.ip`：若代理地址未被信任，外网请求会被误判为内网从而跳过鉴权，因此暴露到公网前务必确认 `TRUST_PROXY` 配置正确。
 - 天气功能完全可选。未配置时屏幕显示 `--` 与未知图标，其余功能不受影响。
 - 下发给设备的是最近 6 条记录，服务端最多保留 12 条。
 - 短暂断网时网关会在后台重连，BLE 链路仍然可用；进入配网模式后 BLE 会被关闭。此时墨水屏继续显示最后一次的画面，时钟会基于最后一次服务端时间继续走时。
 - 配网 AP 密码（`12345678`）与配网 RSA 密钥对均为开发默认值，部署到可信网络之外前请务必更换。
-- 服务器已对 `/api/status`、`/api/clients` 启用 Bearer Token 鉴权，`/api/feed` 保持匿名；默认账号为 `admin`/`admin` 与 `mom`/`mom`，上线前请替换。服务仍按可信局域网设计，请勿直接暴露到公网。
+- 服务器已对 `/api/status`、`/api/clients` 启用 Bearer Token 鉴权；`POST /api/feed` 对内网与本机保持匿名，外网请求需要喂奶管理员（角色 1/3）的 token。默认账号为 `admin`/`admin` 与 `mom`/`mom`，上线前请替换。服务仍按可信局域网设计，请勿直接暴露到公网。
 
 ## 许可证
 

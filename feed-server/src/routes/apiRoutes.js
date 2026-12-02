@@ -1,8 +1,9 @@
 const express = require('express');
-const { ADMIN_ROLES } = require('../auth/roles');
+const { ADMIN_ROLES, ROLES } = require('../auth/roles');
 const {
   createAuthMiddleware,
   requireAnyRole,
+  createInternalNetworkAuth,
 } = require('../middleware/auth');
 
 function createApiRouter(options) {
@@ -12,8 +13,15 @@ function createApiRouter(options) {
   const authenticate = createAuthMiddleware(authService);
   const requireAdmin = requireAnyRole(...ADMIN_ROLES);
 
-  // 喂奶记录保持匿名可写，供局域网内现有调用方继续使用。
-  router.post('/feed', (req, res) => {
+  // 局域网与本机调用保持匿名，继续兼容现有调用方；
+  // 外网请求必须携带喂奶管理员（角色 1/3）的 Bearer token。
+  const requireFeedAccess = createInternalNetworkAuth(
+    authService,
+    ROLES.ADMIN,
+    ROLES.FEED_ADMIN
+  );
+
+  router.post('/feed', requireFeedAccess, (req, res) => {
     const currentRecord = feedService.feedNow();
 
     res.json({
