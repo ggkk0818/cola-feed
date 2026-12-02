@@ -103,6 +103,7 @@ cola-feed/
 - **Client 服务** — 监听 UDP 6113 接收发现广播，将设备信息保存在 `data/clients.json`，每 5 分钟向设备 `PUT /api/feedData` 推送一次，记录喂奶后立即推送。若推送失败且最后一次心跳已超过 10 分钟，设备会被标记为离线。
 - **Weather 服务** — 每小时请求一次 QWeather 兼容接口（`/v7/weather/now` 与 `/v7/weather/7d`），自动处理压缩响应，输出 `{ now, daily3d, updateTime }`；未配置时下发 `weatherData: null`。
 - **Web 界面** — 中文标签页：喂奶概览（已过时间与历史记录）、辅食记录、喂奶客户端列表和辅食客户端列表（支持删除）；配色跟随系统明暗模式。静态资源与接口使用相对路径，可部署在反向代理子目录下。
+- **登录保护** — 单个 IP 1 小时内 5 次用户名或密码错误会封禁该 IP 2 小时；所有 IP 1 小时内累计 20 次失败会暂停所有登录 2 小时。失败计数与封禁记录保存在 `data/login-guard.json`，重启后自动恢复；只拦截新的登录请求，已签发的 token 不受影响，一次成功登录会清除该 IP 的失败计数。阈值可用 `LOGIN_GUARD_*` 环境变量调整，`LOGIN_GUARD_DISABLED=1` 可应急关闭。
 
 **技术栈**：Node.js 18+、Express 5、Docker（Node 20 Alpine）。
 
@@ -323,7 +324,14 @@ pio run -t upload
 | `PORT` | `3000` | API 与 Web 界面的 HTTP 端口 |
 | `UDP_PORT` | `6113` | UDP 发现端口（需与固件一致） |
 | `TRUST_PROXY` | `loopback` | 反向代理或隧道后信任的代理地址范围，决定 `req.ip` 是否采用 `X-Forwarded-For`；语法与 Express `trust proxy` 一致，`false` 表示关闭，不要使用 `true`。容器使用 bridge 网络时需设为 `loopback, 172.16.0.0/12` |
-| `DATA_DIR` | `feed-server/data` | 运行时 JSON 的存放目录，包括 `feed-records.json`、`clients.json`、`users.json`、`foods.json`、`foodTypes.json` 与 `foodClients.json` |
+| `DATA_DIR` | `feed-server/data` | 运行时 JSON 的存放目录，包括 `feed-records.json`、`clients.json`、`users.json`、`foods.json`、`foodTypes.json`、`foodClients.json` 与 `login-guard.json` |
+| `LOGIN_GUARD_DISABLED` | 空 | 设为 `1`/`true`/`yes`/`on` 时完全关闭登录保护（应急用） |
+| `LOGIN_GUARD_IP_FAILURE_LIMIT` | `5` | 单个 IP 在统计窗口内允许的失败次数 |
+| `LOGIN_GUARD_IP_FAILURE_WINDOW_MS` | `3600000` | 单个 IP 的失败统计窗口（毫秒） |
+| `LOGIN_GUARD_IP_BLOCK_MS` | `7200000` | 单个 IP 的封禁时长（毫秒） |
+| `LOGIN_GUARD_GLOBAL_FAILURE_LIMIT` | `20` | 所有 IP 在统计窗口内累计允许的失败次数 |
+| `LOGIN_GUARD_GLOBAL_FAILURE_WINDOW_MS` | `3600000` | 全局失败统计窗口（毫秒） |
+| `LOGIN_GUARD_GLOBAL_BLOCK_MS` | `7200000` | 全局封禁时长（毫秒） |
 | `WEATHER_API_BASE_URL` | 空 | QWeather 兼容接口地址；为空时关闭天气功能 |
 | `WEATHER_API_KEY` | 空 | 接口密钥 |
 | `WEATHER_LOCATION_ID` | 空 | 地区 ID（也接受 `WEATHER_LOCATION` 作为别名） |
@@ -350,7 +358,7 @@ pio run -t upload
 | `GET` | `/api/status` | 最新记录与完整历史；需要管理员类角色 |
 | `GET` | `/api/clients` | 已发现设备及其心跳/更新时间、在线状态；需要管理员类角色 |
 | `GET` | `/api/auth/public-key` | 获取登录密码加密用的 PEM 公钥 |
-| `POST` | `/api/auth/login` | 提交 `{ "userName", "password": "<RSA-OAEP 密文>" }`，成功返回 Bearer token |
+| `POST` | `/api/auth/login` | 提交 `{ "userName", "password": "<RSA-OAEP 密文>" }`，成功返回 Bearer token；触发登录保护时返回 429、`Retry-After` 和剩余秒数 |
 | `GET` | `/api/auth/me` | 获取当前登录用户信息 |
 | `POST` | `/api/auth/logout` | 注销当前 token |
 | `GET` | `/api/foods` | 辅食列表，`pageIndex` 默认 0、`pageSize` 默认 7，按日期倒序；需要角色 1/4/5 |
@@ -387,6 +395,7 @@ pio run -t upload
 
 Web 登录页为 `/login.html`。页面先请求 `/api/auth/public-key`，再使用 RSA-OAEP（SHA-256）在浏览器端加密密码后提交；服务端 `password` 字段只保存加盐 scrypt 哈希，格式为 `scrypt$N$r$p$salt$hash`。
 
+- 登录保护：同一 IP 1 小时内 5 次“用户名或密码错误”会封禁该 IP 2 小时；所有 IP 1 小时内累计 20 次失败会暂停所有登录 2 小时。封禁期间登录接口返回 HTTP 429 与响应头 `Retry-After`（秒），响应体 `data` 为 `{ "scope": "ip"|"global", "retryAfterSeconds": 7200 }`，已签发的 token 仍然有效。状态保存在 `data/login-guard.json`，启动时自动加载；需要手动解封时，停止服务后删除该文件（或移除对应记录）再启动。`LOGIN_GUARD_DISABLED=1` 可应急关闭保护。
 - `GET /api/status`、`GET /api/clients` 需要请求头 `Authorization: Bearer <token>`，且账号 roles 含管理员类角色 1、3 或 5，否则返回 HTTP 401（`reason` 为 `UNAUTHORIZED` 或 `FORBIDDEN`）。
 - 辅食接口（`/api/foods`、`/api/foodTypes` 的读写）同样需要 `Authorization: Bearer <token>`，允许角色 1、4、5。
 - `POST /api/feed` 保持匿名可用，未登录也可以记录喂奶。

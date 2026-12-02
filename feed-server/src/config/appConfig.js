@@ -1,4 +1,5 @@
 const path = require('path');
+const { LOGIN_GUARD_DEFAULTS } = require('../services/loginGuardService');
 
 // 经反向代理或隧道（Caddy、Nginx、frp 等）访问时，客户端真实 IP 由
 // X-Forwarded-For 携带。只有信任代理地址后，Express 的 req.ip 才会采用它。
@@ -13,6 +14,16 @@ const DEFAULT_TRUST_PROXY = 'loopback';
 function parseNumber(value, defaultValue) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : defaultValue;
+}
+
+function parsePositiveInteger(value, defaultValue) {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : defaultValue;
+}
+
+function parseBooleanFlag(value) {
+  const raw = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return ['1', 'true', 'yes', 'on'].includes(raw);
 }
 
 function parseTrustProxy(value, defaultValue = DEFAULT_TRUST_PROXY) {
@@ -49,6 +60,34 @@ function loadConfig() {
       ? path.resolve(process.env.DATA_DIR)
       : path.join(__dirname, '../../data'),
     trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
+    loginGuard: {
+      // 应急开关：设置为 1/true/yes/on 时完全关闭登录保护。
+      disabled: parseBooleanFlag(process.env.LOGIN_GUARD_DISABLED),
+      ipFailureLimit: parsePositiveInteger(
+        process.env.LOGIN_GUARD_IP_FAILURE_LIMIT,
+        LOGIN_GUARD_DEFAULTS.ipFailureLimit
+      ),
+      ipFailureWindowMs: parsePositiveInteger(
+        process.env.LOGIN_GUARD_IP_FAILURE_WINDOW_MS,
+        LOGIN_GUARD_DEFAULTS.ipFailureWindowMs
+      ),
+      ipBlockMs: parsePositiveInteger(
+        process.env.LOGIN_GUARD_IP_BLOCK_MS,
+        LOGIN_GUARD_DEFAULTS.ipBlockMs
+      ),
+      globalFailureLimit: parsePositiveInteger(
+        process.env.LOGIN_GUARD_GLOBAL_FAILURE_LIMIT,
+        LOGIN_GUARD_DEFAULTS.globalFailureLimit
+      ),
+      globalFailureWindowMs: parsePositiveInteger(
+        process.env.LOGIN_GUARD_GLOBAL_FAILURE_WINDOW_MS,
+        LOGIN_GUARD_DEFAULTS.globalFailureWindowMs
+      ),
+      globalBlockMs: parsePositiveInteger(
+        process.env.LOGIN_GUARD_GLOBAL_BLOCK_MS,
+        LOGIN_GUARD_DEFAULTS.globalBlockMs
+      ),
+    },
     weather: {
       apiBaseUrl:
         process.env.WEATHER_API_BASE_URL || '',

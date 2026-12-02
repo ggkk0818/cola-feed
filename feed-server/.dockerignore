@@ -10,5 +10,6 @@ data/feed-records.json
 data/foods.json
 data/foodTypes.json
 data/foodClients.json
+data/login-guard.json
 data/static
 data/.tmp

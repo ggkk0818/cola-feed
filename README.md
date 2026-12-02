@@ -103,6 +103,7 @@ The central brain and the only long-running service.
 - **Client service** — listens on UDP 6113 for discovery broadcasts, stores known devices in `data/clients.json`, and pushes to each device's `PUT /api/feedData` every 5 minutes (immediately after a feed). If a push fails and the last heartbeat is more than 10 minutes old, the device is marked offline.
 - **Weather service** — polls a QWeather-compatible API (`/v7/weather/now` and `/v7/weather/7d`) once an hour, tolerates compressed responses, and returns `{ now, daily3d, updateTime }`. Without configuration, `weatherData` is sent as `null`.
 - **Web UI** — Chinese tabbed interface: feeding overview with elapsed time and history, food records, the discovered feeding-client list, and a food-client list with delete actions. Colors follow the OS light/dark preference. Static assets and API calls use relative paths, so the UI can be served under a reverse-proxy subpath.
+- **Login protection** — 5 failed credential attempts from one IP within an hour block that IP for 2 hours; 20 failed attempts across all IPs within an hour block all logins for 2 hours. Failure counters and blocks are persisted to `data/login-guard.json` and reloaded on startup. Only new login requests are blocked (already-issued tokens keep working), and a successful login clears that IP's failure count. Thresholds can be tuned with `LOGIN_GUARD_*` variables, and `LOGIN_GUARD_DISABLED=1` turns the guard off for emergencies.
 
 **Stack**: Node.js 18+, Express 5, Docker (Node 20 Alpine).
 
@@ -323,7 +324,14 @@ Open the web UI and log in to view feeding records, feeding clients, and food cl
 | `PORT` | `3000` | HTTP port for the API and web UI |
 | `UDP_PORT` | `6113` | UDP discovery port (must match firmware) |
 | `TRUST_PROXY` | `loopback` | Trusted proxy ranges when running behind a reverse proxy or tunnel; controls whether `req.ip` uses `X-Forwarded-For`. Uses Express `trust proxy` syntax; `false` disables it; do not use `true`. With Docker bridge networking set it to `loopback, 172.16.0.0/12` |
-| `DATA_DIR` | `feed-server/data` | Directory for runtime JSON, including `feed-records.json`, `clients.json`, `users.json`, `foods.json`, `foodTypes.json`, and `foodClients.json` |
+| `DATA_DIR` | `feed-server/data` | Directory for runtime JSON, including `feed-records.json`, `clients.json`, `users.json`, `foods.json`, `foodTypes.json`, `foodClients.json`, and `login-guard.json` |
+| `LOGIN_GUARD_DISABLED` | empty | Set to `1`/`true`/`yes`/`on` to disable login protection entirely (emergency use) |
+| `LOGIN_GUARD_IP_FAILURE_LIMIT` | `5` | Failed attempts allowed per IP within the window |
+| `LOGIN_GUARD_IP_FAILURE_WINDOW_MS` | `3600000` | Per-IP failure counting window in milliseconds |
+| `LOGIN_GUARD_IP_BLOCK_MS` | `7200000` | Per-IP block duration in milliseconds |
+| `LOGIN_GUARD_GLOBAL_FAILURE_LIMIT` | `20` | Failed attempts allowed across all IPs within the window |
+| `LOGIN_GUARD_GLOBAL_FAILURE_WINDOW_MS` | `3600000` | Global failure counting window in milliseconds |
+| `LOGIN_GUARD_GLOBAL_BLOCK_MS` | `7200000` | Global block duration in milliseconds |
 | `WEATHER_API_BASE_URL` | empty | QWeather-compatible API base URL; weather is disabled when empty |
 | `WEATHER_API_KEY` | empty | API key |
 | `WEATHER_LOCATION_ID` | empty | Location ID (`WEATHER_LOCATION` is accepted as an alias) |
@@ -350,7 +358,7 @@ Open the web UI and log in to view feeding records, feeding clients, and food cl
 | `GET` | `/api/status` | Latest record and full history; requires an admin-type role |
 | `GET` | `/api/clients` | Discovered devices with heartbeat/update times and online flag; requires an admin-type role |
 | `GET` | `/api/auth/public-key` | PEM public key used to encrypt the login password |
-| `POST` | `/api/auth/login` | Submit `{ "userName", "password": "<RSA-OAEP ciphertext>" }`; returns a Bearer token |
+| `POST` | `/api/auth/login` | Submit `{ "userName", "password": "<RSA-OAEP ciphertext>" }`; returns a Bearer token, or 429 with `Retry-After` and remaining seconds while blocked |
 | `GET` | `/api/auth/me` | Current logged-in user |
 | `POST` | `/api/auth/logout` | Revoke the current token |
 | `GET` | `/api/foods` | Food list; `pageIndex` defaults to 0, `pageSize` to 7, sorted by date descending; roles 1/4/5 |
@@ -387,6 +395,7 @@ All responses use `code`/`data`; the server also keeps a legacy `messagge` field
 
 The web login page is `/login.html`. It first fetches `/api/auth/public-key`, encrypts the password in the browser with RSA-OAEP (SHA-256), and submits the ciphertext. The server stores only a salted scrypt hash in the `password` field, formatted as `scrypt$N$r$p$salt$hash`.
 
+- Login protection: 5 failed credential attempts from one IP within an hour block that IP for 2 hours; 20 failed attempts across all IPs within an hour block all logins for 2 hours. While blocked, login returns HTTP 429 with a `Retry-After` header (seconds) and `data` set to `{ "scope": "ip"|"global", "retryAfterSeconds": 7200 }`; already-issued tokens remain valid. State lives in `data/login-guard.json` and is loaded at startup. To unblock manually, stop the service and delete the file (or remove the relevant entries), then start it again. `LOGIN_GUARD_DISABLED=1` disables protection for emergencies.
 - `GET /api/status` and `GET /api/clients` require `Authorization: Bearer <token>` and an admin-type role (1, 3, or 5). Otherwise the server returns HTTP 401 with `reason` set to `UNAUTHORIZED` or `FORBIDDEN`.
 - Food endpoints (`/api/foods` and `/api/foodTypes`, both read and write) also require `Authorization: Bearer <token>` and allow roles 1, 4, and 5.
 - `POST /api/feed` stays anonymous so existing LAN callers keep working.
