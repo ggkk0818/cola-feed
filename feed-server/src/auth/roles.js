@@ -23,6 +23,15 @@ const ADMIN_ROLES = Object.freeze([
   ROLES.FOOD_ADMIN,
 ]);
 
+// 用户类角色：所有已定义的登录用户角色（管理员 + 各业务用户）。
+const USER_ROLES = Object.freeze([
+  ROLES.ADMIN,
+  ROLES.FEED_USER,
+  ROLES.FEED_ADMIN,
+  ROLES.FOOD_USER,
+  ROLES.FOOD_ADMIN,
+]);
+
 function isValidRole(role) {
   return Number.isInteger(role) && ROLE_VALUES.includes(role);
 }
@@ -40,6 +49,7 @@ module.exports = {
   ROLE_LABELS,
   ROLE_VALUES,
   ADMIN_ROLES,
+  USER_ROLES,
   isValidRole,
   hasAnyRole,
 };

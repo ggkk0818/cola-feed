@@ -1,4 +1,5 @@
 const express = require('express');
+const helmet = require('helmet');
 const path = require('path');
 const { FeedService } = require('./src/services/feedService');
 const { ClientService } = require('./src/services/clientService');
@@ -21,6 +22,22 @@ const { port, udpPort, dataDir, weather, trustProxy, loginGuard } = config;
 // 经 Caddy/frp 等反向代理访问时，真实客户端 IP 由 X-Forwarded-For 携带。
 // 只有信任代理地址后，Express 的 req.ip 才会采用它（配置项见 TRUST_PROXY）。
 app.set('trust proxy', trustProxy);
+
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        ...helmet.contentSecurityPolicy.getDefaultDirectives(),
+        // 前端使用 Vue 完整版在浏览器内编译模板，需要 new Function()；
+        // 其余脚本仍限制为同源，不使用 'unsafe-inline'。
+        'script-src': ["'self'", "'unsafe-eval'"],
+        // 服务仍支持局域网内直接以 HTTP 访问，强制升级子资源会使其无法加载；
+        // 公网 HTTPS 由 Caddy 终止，HSTS 等其余安全头不受影响。
+        'upgrade-insecure-requests': null,
+      },
+    },
+  })
+);
 
 const feedService = new FeedService({
   dataDir,

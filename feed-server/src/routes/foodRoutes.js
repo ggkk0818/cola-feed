@@ -81,16 +81,19 @@ function createFoodRouter(options) {
     ROLES.FOOD_USER,
     ROLES.FOOD_ADMIN
   );
+  // 辅食读写分离：FOOD_USER 只能读取，写操作仅管理员/辅食管理员可用。
+  const requireFoodWrite = requireAnyRole(ROLES.ADMIN, ROLES.FOOD_ADMIN);
   const upload = createUploadMiddleware(foodService);
 
-  router.use(authenticate, requireFoodAccess);
+  router.use(authenticate);
 
-  router.get('/foods', (req, res) => {
+  router.get('/foods', requireFoodAccess, (req, res) => {
     success(res, foodService.getFoods(req.query));
   });
 
   router.post(
     '/foods',
+    requireFoodWrite,
     asyncHandler(async (req, res) => {
       const food = foodService.addFood(req.body, req.auth.userId);
       success(res, food);
@@ -99,6 +102,7 @@ function createFoodRouter(options) {
 
   router.put(
     '/foods/:id',
+    requireFoodWrite,
     asyncHandler(async (req, res) => {
       const food = foodService.updateFood(
         req.params.id,
@@ -111,18 +115,20 @@ function createFoodRouter(options) {
 
   router.delete(
     '/foods/:id',
+    requireFoodWrite,
     asyncHandler(async (req, res) => {
       foodService.deleteFood(req.params.id, req.auth.userId);
       success(res, null);
     })
   );
 
-  router.get('/foodTypes', (req, res) => {
+  router.get('/foodTypes', requireFoodAccess, (req, res) => {
     success(res, foodService.getFoodTypes(req.query));
   });
 
   router.post(
     '/foodTypes',
+    requireFoodWrite,
     upload,
     asyncHandler(async (req, res) => {
       const files = req.files || {};
@@ -144,6 +150,7 @@ function createFoodRouter(options) {
 
   router.delete(
     '/foodTypes/:id',
+    requireFoodWrite,
     asyncHandler(async (req, res) => {
       foodService.deleteFoodType(req.params.id, req.auth.userId);
       success(res, null);

@@ -355,19 +355,19 @@ Open the web UI and log in to view feeding records, feeding clients, and food cl
 | Method | Path | Description |
 | --- | --- | --- |
 | `POST` | `/api/feed` | Record a feeding (creates a record, or extends the current one within 30 minutes) and trigger an immediate device sync; anonymous from the LAN or localhost, external requests need a feed-admin (role 1/3) Bearer token |
-| `GET` | `/api/status` | Latest record and full history; requires an admin-type role |
+| `GET` | `/api/status` | Latest record and full history; requires any logged-in user role (1-5) |
 | `GET` | `/api/clients` | Discovered devices with heartbeat/update times and online flag; requires an admin-type role |
 | `GET` | `/api/auth/public-key` | PEM public key used to encrypt the login password |
 | `POST` | `/api/auth/login` | Submit `{ "userName", "password": "<RSA-OAEP ciphertext>" }`; returns a Bearer token, or 429 with `Retry-After` and remaining seconds while blocked |
 | `GET` | `/api/auth/me` | Current logged-in user |
 | `POST` | `/api/auth/logout` | Revoke the current token |
 | `GET` | `/api/foods` | Food list; `pageIndex` defaults to 0, `pageSize` to 7, sorted by date descending; roles 1/4/5 |
-| `POST` | `/api/foods` | Add one day of food (`date` plus morning/afternoon type-id arrays); one record per date |
-| `PUT` | `/api/foods/{id}` | Update a food record; same payload as create |
-| `DELETE` | `/api/foods/{id}` | Soft-delete a food record |
+| `POST` | `/api/foods` | Add one day of food (`date` plus morning/afternoon type-id arrays); one record per date; roles 1/5 |
+| `PUT` | `/api/foods/{id}` | Update a food record; same payload as create; roles 1/5 |
+| `DELETE` | `/api/foods/{id}` | Soft-delete a food record; roles 1/5 |
 | `GET` | `/api/foodTypes` | Food type list with the same paging (types sorted by creation time descending); roles 1/4/5 |
-| `POST` | `/api/foodTypes` | Add a food type as multipart/form-data: `name`, `coverImageFile`, `coverBinFile`, `coverBinSmallFile` |
-| `DELETE` | `/api/foodTypes/{id}` | Soft-delete a food type |
+| `POST` | `/api/foodTypes` | Add a food type as multipart/form-data: `name`, `coverImageFile`, `coverBinFile`, `coverBinSmallFile`; roles 1/5 |
+| `DELETE` | `/api/foodTypes/{id}` | Soft-delete a food type; roles 1/5 |
 | `POST` | `/api/foodClients/register` | Register a food client with `{ "chipId", "firmwareVersion" }` using an app token in the header; returns a one-year client token; roles 1/5 |
 | `GET` | `/api/foodClients` | Food client list; `pageIndex` defaults to 0, `pageSize` to 20, optional `chipId`/`isOnline` filters; roles 1/5 |
 | `DELETE` | `/api/foodClients/{chipId}` | Soft-delete a food client and revoke its token; roles 1/5 |
@@ -396,8 +396,8 @@ All responses use `code`/`data`; the server also keeps a legacy `messagge` field
 The web login page is `/login.html`. It first fetches `/api/auth/public-key`, encrypts the password in the browser with RSA-OAEP (SHA-256), and submits the ciphertext. The server stores only a salted scrypt hash in the `password` field, formatted as `scrypt$N$r$p$salt$hash`.
 
 - Login protection: 5 failed credential attempts from one IP within an hour block that IP for 2 hours; 20 failed attempts across all IPs within an hour block all logins for 2 hours. While blocked, login returns HTTP 429 with a `Retry-After` header (seconds) and `data` set to `{ "scope": "ip"|"global", "retryAfterSeconds": 7200 }`; already-issued tokens remain valid. State lives in `data/login-guard.json` and is loaded at startup. To unblock manually, stop the service and delete the file (or remove the relevant entries), then start it again. `LOGIN_GUARD_DISABLED=1` disables protection for emergencies.
-- `GET /api/status` and `GET /api/clients` require `Authorization: Bearer <token>` and an admin-type role (1, 3, or 5). Otherwise the server returns HTTP 401 with `reason` set to `UNAUTHORIZED` or `FORBIDDEN`.
-- Food endpoints (`/api/foods` and `/api/foodTypes`, both read and write) also require `Authorization: Bearer <token>` and allow roles 1, 4, and 5.
+- `GET /api/status` requires `Authorization: Bearer <token>` and accepts any logged-in user role (1-5); `GET /api/clients` still requires an admin-type role (1, 3, or 5). Otherwise the server returns HTTP 401 with `reason` set to `UNAUTHORIZED` or `FORBIDDEN`.
+- Food endpoints (`/api/foods` and `/api/foodTypes`) require `Authorization: Bearer <token>`: reads (GET) allow roles 1, 4, and 5; writes (`POST /api/foods`, `PUT`/`DELETE /api/foods/{id}`, `POST /api/foodTypes`, `DELETE /api/foodTypes/{id}`) allow only roles 1 and 5, so FOOD_USER (role 4, including food-client tokens) cannot write.
 - `POST /api/feed` depends on the source IP: private IPv4 ranges (10/8, 172.16/12, 192.168/16, 169.254/16), IPv6 unique-local (fc00::/7) and link-local (fe80::/10) addresses, and loopback stay anonymous; other external requests must send `Authorization: Bearer <token>` from an account with role 1 (administrator) or 3 (feed admin). Otherwise the server returns HTTP 401 (`reason` is `UNAUTHORIZED` or `FORBIDDEN`) and does not write a feeding record.
 - Web login tokens live in server memory and expire after 7 days by default; a restart invalidates them. Per-channel lifetimes are already modeled: after a future QR-code login verifies the user, call `issueToken(user, { channel: 'qr' })` for a 365-day token.
 - Food client tokens last one year. Only their SHA-256 digest is stored in `data/foodClients.json`, and sessions are restored automatically on restart. Deleting a client revokes its token immediately.

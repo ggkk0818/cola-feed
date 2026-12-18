@@ -1,5 +1,5 @@
 const express = require('express');
-const { ADMIN_ROLES, ROLES } = require('../auth/roles');
+const { ADMIN_ROLES, ROLES, USER_ROLES } = require('../auth/roles');
 const {
   createAuthMiddleware,
   requireAnyRole,
@@ -12,6 +12,7 @@ function createApiRouter(options) {
 
   const authenticate = createAuthMiddleware(authService);
   const requireAdmin = requireAnyRole(...ADMIN_ROLES);
+  const requireUser = requireAnyRole(...USER_ROLES);
 
   // 局域网与本机调用保持匿名，继续兼容现有调用方；
   // 外网请求必须携带喂奶管理员（角色 1/3）的 Bearer token。
@@ -36,7 +37,7 @@ function createApiRouter(options) {
     });
   });
 
-  router.get('/status', authenticate, requireAdmin, (req, res) => {
+  router.get('/status', authenticate, requireUser, (req, res) => {
     res.json({
       code: 200,
       data: feedService.getStatus(),

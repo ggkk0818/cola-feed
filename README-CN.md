@@ -355,19 +355,19 @@ pio run -t upload
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | `POST` | `/api/feed` | 记录一次喂奶（30 分钟内复用当前记录）并立即触发设备同步；内网或本机保持匿名，外网请求需要喂奶管理员（角色 1/3）的 Bearer token |
-| `GET` | `/api/status` | 最新记录与完整历史；需要管理员类角色 |
+| `GET` | `/api/status` | 最新记录与完整历史；需要任意已登录用户角色（1-5） |
 | `GET` | `/api/clients` | 已发现设备及其心跳/更新时间、在线状态；需要管理员类角色 |
 | `GET` | `/api/auth/public-key` | 获取登录密码加密用的 PEM 公钥 |
 | `POST` | `/api/auth/login` | 提交 `{ "userName", "password": "<RSA-OAEP 密文>" }`，成功返回 Bearer token；触发登录保护时返回 429、`Retry-After` 和剩余秒数 |
 | `GET` | `/api/auth/me` | 获取当前登录用户信息 |
 | `POST` | `/api/auth/logout` | 注销当前 token |
 | `GET` | `/api/foods` | 辅食列表，`pageIndex` 默认 0、`pageSize` 默认 7，按日期倒序；需要角色 1/4/5 |
-| `POST` | `/api/foods` | 新增一天辅食（`date` + 上午/下午辅食类型 id 数组）；同一天只允许一条 |
-| `PUT` | `/api/foods/{id}` | 修改辅食记录，参数同新增 |
-| `DELETE` | `/api/foods/{id}` | 逻辑删除辅食记录 |
+| `POST` | `/api/foods` | 新增一天辅食（`date` + 上午/下午辅食类型 id 数组）；同一天只允许一条；需要角色 1/5 |
+| `PUT` | `/api/foods/{id}` | 修改辅食记录，参数同新增；需要角色 1/5 |
+| `DELETE` | `/api/foods/{id}` | 逻辑删除辅食记录；需要角色 1/5 |
 | `GET` | `/api/foodTypes` | 辅食类型列表，分页与排序规则同上（类型按创建时间倒序）；需要角色 1/4/5 |
-| `POST` | `/api/foodTypes` | 以 multipart/form-data 新增辅食类型：`name`、`coverImageFile`、`coverBinFile`、`coverBinSmallFile` |
-| `DELETE` | `/api/foodTypes/{id}` | 逻辑删除辅食类型 |
+| `POST` | `/api/foodTypes` | 以 multipart/form-data 新增辅食类型：`name`、`coverImageFile`、`coverBinFile`、`coverBinSmallFile`；需要角色 1/5 |
+| `DELETE` | `/api/foodTypes/{id}` | 逻辑删除辅食类型；需要角色 1/5 |
 | `POST` | `/api/foodClients/register` | 注册辅食客户端：`{ "chipId", "firmwareVersion" }`，请求头使用 app token；返回一年期客户端 token；需要角色 1/5 |
 | `GET` | `/api/foodClients` | 辅食客户端列表，`pageIndex` 默认 0、`pageSize` 默认 20，可按 `chipId`、`isOnline` 过滤；需要角色 1/5 |
 | `DELETE` | `/api/foodClients/{chipId}` | 逻辑删除辅食客户端并吊销其 token；需要角色 1/5 |
@@ -396,8 +396,8 @@ pio run -t upload
 Web 登录页为 `/login.html`。页面先请求 `/api/auth/public-key`，再使用 RSA-OAEP（SHA-256）在浏览器端加密密码后提交；服务端 `password` 字段只保存加盐 scrypt 哈希，格式为 `scrypt$N$r$p$salt$hash`。
 
 - 登录保护：同一 IP 1 小时内 5 次“用户名或密码错误”会封禁该 IP 2 小时；所有 IP 1 小时内累计 20 次失败会暂停所有登录 2 小时。封禁期间登录接口返回 HTTP 429 与响应头 `Retry-After`（秒），响应体 `data` 为 `{ "scope": "ip"|"global", "retryAfterSeconds": 7200 }`，已签发的 token 仍然有效。状态保存在 `data/login-guard.json`，启动时自动加载；需要手动解封时，停止服务后删除该文件（或移除对应记录）再启动。`LOGIN_GUARD_DISABLED=1` 可应急关闭保护。
-- `GET /api/status`、`GET /api/clients` 需要请求头 `Authorization: Bearer <token>`，且账号 roles 含管理员类角色 1、3 或 5，否则返回 HTTP 401（`reason` 为 `UNAUTHORIZED` 或 `FORBIDDEN`）。
-- 辅食接口（`/api/foods`、`/api/foodTypes` 的读写）同样需要 `Authorization: Bearer <token>`，允许角色 1、4、5。
+- `GET /api/status` 需要请求头 `Authorization: Bearer <token>`，任意已登录用户角色（1-5）均可访问；`GET /api/clients` 仍需要管理员类角色 1、3 或 5。否则返回 HTTP 401（`reason` 为 `UNAUTHORIZED` 或 `FORBIDDEN`）。
+- 辅食接口（`/api/foods`、`/api/foodTypes`）需要 `Authorization: Bearer <token>`：读取（GET）允许角色 1、4、5；写入（`POST /api/foods`、`PUT/DELETE /api/foods/{id}`、`POST /api/foodTypes`、`DELETE /api/foodTypes/{id}`）仅允许角色 1、5，FOOD_USER（角色 4，含辅食客户端 token）不可写。
 - `POST /api/feed` 按来源 IP 区分：内网（10/8、172.16/12、192.168/16、169.254/16）、IPv6 唯一本地地址（fc00::/7）、IPv6 链路本地地址（fe80::/10）或本机回环调用保持匿名；其他外网请求必须携带 `Authorization: Bearer <token>`，且账号 roles 含角色 1（管理员）或 3（喂奶管理员），否则返回 HTTP 401（`reason` 为 `UNAUTHORIZED` 或 `FORBIDDEN`），且不会写入喂奶记录。
 - Web 登录 token 保存在服务端内存中，默认有效期 7 天，服务重启后失效。代码已按登录渠道预留有效期映射，后续扫码登录完成身份校验后可调用 `issueToken(user, { channel: 'qr' })` 获得 365 天有效期。
 - 辅食客户端 token 的有效期为一年；服务端只把它的 SHA-256 摘要保存到 `data/foodClients.json`，服务重启时会自动恢复会话。客户端被逻辑删除后 token 立即吊销。
