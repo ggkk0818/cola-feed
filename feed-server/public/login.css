@@ -112,53 +112,50 @@
 .phone-completion {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
-  padding: 0 12px;
-  border: 1px solid var(--chip-border);
-  border-radius: 10px;
-  background: var(--surface);
-  color: var(--text);
-  font-size: 1.1rem;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.06em;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.phone-completion:focus-within {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgb(15 118 110 / 14%);
-}
-
-.phone-completion > span {
+.phone-part {
   flex: none;
-  min-width: 2.2em;
-  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
   user-select: none;
 }
 
-.login-field .phone-completion input {
-  flex: 1 1 auto;
-  width: 8em;
+.digit-group {
+  display: flex;
+  align-items: center;
   min-width: 0;
-  padding: 11px 4px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  box-shadow: none;
-  font-size: inherit;
-  letter-spacing: 0.18em;
+}
+
+.phone-completion-digits {
+  flex: 1 1 auto;
+  justify-content: center;
+  gap: 5px;
+}
+
+.login-field .digit-input {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  padding: 11px 0;
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
   text-align: center;
 }
 
-.login-field .phone-completion input:focus {
-  box-shadow: none;
+.login-field .digit-input:focus {
+  position: relative;
+  z-index: 1;
 }
 
-.login-field .phone-completion input::placeholder {
-  font-size: 13px;
-  letter-spacing: normal;
+.phone-completion-digits .digit-input {
+  max-width: 38px;
 }
 
 .sms-code-section {
@@ -167,16 +164,17 @@
   gap: 10px;
 }
 
-.login-field .sms-code-input {
-  font-size: 1.25rem;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.35em;
-  text-align: center;
+.sms-code-digits {
+  justify-content: flex-start;
+  gap: 8px;
 }
 
-.login-field .sms-code-input::placeholder {
-  font-size: 13px;
-  letter-spacing: normal;
+.sms-code-digits .digit-input {
+  flex: 1 1 0;
+  max-width: 52px;
+  height: 48px;
+  padding: 0;
+  font-size: 1.35rem;
 }
 
 .sms-meta {
