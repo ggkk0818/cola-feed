@@ -2,11 +2,45 @@
   'use strict';
 
   var AUTH_STORAGE_KEY = 'feedServerAuth';
+  var SMS_REQUIRED_CODE = 20201;
+  var MAX_CODE_LENGTH = 4;
+  var MAX_PHONE_COMPLETION_LENGTH = 6;
+  var TIMER_INTERVAL_MS = 250;
+
   var form = document.getElementById('loginForm');
+  var title = document.getElementById('loginTitle');
+  var credentialStep = document.getElementById('credentialStep');
+  var smsStep = document.getElementById('smsStep');
   var userNameInput = document.getElementById('userName');
   var passwordInput = document.getElementById('password');
   var loginBtn = document.getElementById('loginBtn');
-  var errorBox = document.getElementById('loginError');
+  var loginError = document.getElementById('loginError');
+
+  var phoneCompletionInput = document.getElementById('phoneCompletion');
+  var phonePrefix = document.getElementById('phonePrefix');
+  var phoneSuffix = document.getElementById('phoneSuffix');
+  var sendCodeBtn = document.getElementById('sendCodeBtn');
+  var codeSection = document.getElementById('codeSection');
+  var smsCodeInput = document.getElementById('smsCode');
+  var smsMeta = document.getElementById('smsMeta');
+  var smsStatus = document.getElementById('smsStatus');
+  var smsError = document.getElementById('smsError');
+  var verifyBtn = document.getElementById('verifyBtn');
+  var backToLoginBtn = document.getElementById('backToLoginBtn');
+
+  var state = {
+    step: 'credentials',
+    credentialBusy: false,
+    challengeId: '',
+    maskedPhone: '',
+    phoneCompletion: '',
+    codeSent: false,
+    sending: false,
+    verifying: false,
+    resendAt: 0,
+    expiresAt: 0,
+  };
+  var tickTimer = null;
 
   function readStoredAuth() {
     try {
@@ -50,20 +84,196 @@
     return next;
   }
 
-  function showError(message) {
-    errorBox.textContent = message;
-    errorBox.hidden = false;
+  function showCredentialError(message) {
+    loginError.textContent = message;
+    loginError.hidden = false;
   }
 
-  function hideError() {
-    errorBox.hidden = true;
-    errorBox.textContent = '';
+  function hideCredentialError() {
+    loginError.hidden = true;
+    loginError.textContent = '';
   }
 
-  function setBusy(isBusy) {
+  function showSmsError(message) {
+    smsError.textContent = message;
+    smsError.hidden = false;
+  }
+
+  function hideSmsError() {
+    smsError.hidden = true;
+    smsError.textContent = '';
+  }
+
+  function setSmsStatus(message) {
+    smsStatus.textContent = message || '';
+    smsStatus.hidden = !message;
+  }
+
+  function setCredentialBusy(isBusy) {
+    state.credentialBusy = isBusy;
     loginBtn.disabled = isBusy;
     loginBtn.textContent = isBusy ? '登录中...' : '登录';
     form.setAttribute('aria-busy', isBusy ? 'true' : 'false');
+  }
+
+  function digitsOnly(value, maxLength) {
+    return String(value || '')
+      .replace(/\D/g, '')
+      .slice(0, maxLength);
+  }
+
+  function secondsUntil(deadline) {
+    return Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+  }
+
+  function padTwo(value) {
+    return value < 10 ? '0' + value : String(value);
+  }
+
+  function formatCountdown(totalSeconds) {
+    var minutes = Math.floor(totalSeconds / 60);
+    var seconds = totalSeconds % 60;
+    return padTwo(minutes) + ':' + padTwo(seconds);
+  }
+
+  function stopTickTimer() {
+    if (tickTimer !== null) {
+      window.clearInterval(tickTimer);
+      tickTimer = null;
+    }
+  }
+
+  function ensureTickTimer() {
+    if (tickTimer === null) {
+      tickTimer = window.setInterval(handleTick, TIMER_INTERVAL_MS);
+    }
+  }
+
+  function handleTick() {
+    if (state.step !== 'sms') {
+      return;
+    }
+
+    if (
+      state.codeSent &&
+      state.expiresAt > 0 &&
+      secondsUntil(state.expiresAt) === 0 &&
+      !state.sending &&
+      !state.verifying
+    ) {
+      resetToCredentials('验证码已过期，请重新登录。');
+      return;
+    }
+
+    updateSmsUi();
+  }
+
+  function updateSmsUi() {
+    var codeRemaining = secondsUntil(state.expiresAt);
+    var resendRemaining = secondsUntil(state.resendAt);
+
+    codeSection.hidden = !state.codeSent;
+    phoneCompletionInput.disabled =
+      state.sending || state.verifying || state.codeSent;
+    smsCodeInput.disabled =
+      state.sending || state.verifying || !state.codeSent;
+    verifyBtn.hidden = !state.codeSent;
+    verifyBtn.disabled =
+      state.verifying || state.sending || !state.codeSent || codeRemaining <= 0;
+    verifyBtn.textContent = state.verifying ? '验证中...' : '验证并登录';
+    backToLoginBtn.disabled = state.sending || state.verifying;
+
+    sendCodeBtn.disabled =
+      state.sending || state.verifying || resendRemaining > 0;
+    if (state.sending) {
+      sendCodeBtn.textContent = '发送中...';
+    } else if (resendRemaining > 0) {
+      sendCodeBtn.textContent = state.codeSent
+        ? '重新发送（' + resendRemaining + ' 秒）'
+        : resendRemaining + ' 秒后可重试';
+    } else {
+      sendCodeBtn.textContent = state.codeSent ? '重新发送' : '发送验证码';
+    }
+    sendCodeBtn.className = state.codeSent
+      ? 'login-btn login-btn-secondary'
+      : 'login-btn';
+
+    if (state.codeSent && codeRemaining > 0) {
+      smsMeta.textContent =
+        '验证码有效期剩余 ' + formatCountdown(codeRemaining);
+    } else {
+      smsMeta.textContent = '';
+    }
+  }
+
+  function showSmsStep(data) {
+    state.step = 'sms';
+    state.challengeId = data.challengeId;
+    state.maskedPhone = data.maskedPhone || '';
+    state.phoneCompletion = '';
+    state.codeSent = false;
+    state.sending = false;
+    state.verifying = false;
+    state.resendAt = 0;
+    state.expiresAt = 0;
+
+    var match = /^(\d{3})\*{6}(\d{2})$/.exec(state.maskedPhone);
+    phonePrefix.textContent = match ? match[1] : state.maskedPhone;
+    phoneSuffix.textContent = match ? match[2] : '';
+    phoneCompletionInput.value = '';
+    smsCodeInput.value = '';
+    codeSection.hidden = true;
+    hideCredentialError();
+    hideSmsError();
+    setSmsStatus('');
+
+    passwordInput.value = '';
+    credentialStep.hidden = true;
+    smsStep.hidden = false;
+    // 顶部标题保持“登录”，步骤标题由卡片内的“短信验证”说明。
+    title.textContent = '登录';
+    updateSmsUi();
+    ensureTickTimer();
+    phoneCompletionInput.focus();
+  }
+
+  function resetToCredentials(message) {
+    stopTickTimer();
+    state.step = 'credentials';
+    state.challengeId = '';
+    state.maskedPhone = '';
+    state.phoneCompletion = '';
+    state.codeSent = false;
+    state.sending = false;
+    state.verifying = false;
+    state.resendAt = 0;
+    state.expiresAt = 0;
+
+    phoneCompletionInput.value = '';
+    smsCodeInput.value = '';
+    codeSection.hidden = true;
+    smsStep.hidden = true;
+    credentialStep.hidden = false;
+    title.textContent = '登录';
+    hideSmsError();
+    setSmsStatus('');
+    hideCredentialError();
+    if (message) {
+      showCredentialError(message);
+    }
+
+    setCredentialBusy(false);
+    updateSmsUi();
+    if (userNameInput.value.trim()) {
+      passwordInput.focus();
+    } else {
+      userNameInput.focus();
+    }
+  }
+
+  function storeAuthAndRedirect(data) {
+    window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(data));
+    window.location.replace(getSafeNextPath());
   }
 
   function stripPemMarkers(content) {
@@ -155,19 +365,28 @@
     return publicKey;
   }
 
-  async function handleSubmit(event) {
-    event.preventDefault();
-    hideError();
+  async function readJson(response) {
+    return response.json().catch(function () {
+      return {};
+    });
+  }
+
+  async function handleCredentialLogin() {
+    if (state.credentialBusy) {
+      return;
+    }
+
+    hideCredentialError();
 
     var userName = userNameInput.value.trim();
     var password = passwordInput.value;
 
     if (!userName || !password) {
-      showError('请输入用户名和密码。');
+      showCredentialError('请输入用户名和密码。');
       return;
     }
 
-    setBusy(true);
+    setCredentialBusy(true);
 
     try {
       var publicKey = await fetchPublicKey();
@@ -184,35 +403,301 @@
           password: encryptedPassword,
         }),
       });
-
-      var payload = await response.json().catch(function () {
-        return {};
-      });
+      var payload = await readJson(response);
 
       if (
-        !response.ok ||
-        !payload ||
-        payload.code !== 200 ||
-        !payload.data ||
-        !payload.data.token
+        response.status === 202 &&
+        payload &&
+        payload.code === SMS_REQUIRED_CODE &&
+        payload.data &&
+        payload.data.twoFactorRequired === true &&
+        typeof payload.data.challengeId === 'string'
       ) {
-        throw new Error(
-          (payload && payload.message) || '用户名或密码错误。'
-        );
+        showSmsStep(payload.data);
+        return;
       }
 
-      window.localStorage.setItem(
-        AUTH_STORAGE_KEY,
-        JSON.stringify(payload.data)
-      );
-      window.location.replace(getSafeNextPath());
+      if (
+        response.ok &&
+        payload &&
+        payload.code === 200 &&
+        payload.data &&
+        payload.data.token
+      ) {
+        storeAuthAndRedirect(payload.data);
+        return;
+      }
+
+      throw new Error((payload && payload.message) || '用户名或密码错误。');
     } catch (error) {
-      showError(error && error.message ? error.message : '登录失败，请稍后重试。');
+      showCredentialError(
+        error && error.message ? error.message : '登录失败，请稍后重试。'
+      );
       passwordInput.value = '';
       passwordInput.focus();
     } finally {
-      setBusy(false);
+      setCredentialBusy(false);
     }
+  }
+
+  function handleSmsFailure(payload, status, context) {
+    var data = (payload && payload.data) || {};
+    var reason = data.reason || '';
+    var message = (payload && payload.message) || '操作失败，请稍后重试。';
+    var retryAfterSeconds = Number(data.retryAfterSeconds);
+
+    if (Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0) {
+      state.resendAt = Math.max(
+        state.resendAt,
+        Date.now() + retryAfterSeconds * 1000
+      );
+    }
+
+    if (
+      reason === 'SMS_PHONE_MISMATCH' ||
+      reason === 'SMS_PHONE_COMPLETION_INVALID'
+    ) {
+      if (reason === 'SMS_PHONE_MISMATCH') {
+        state.codeSent = false;
+        state.expiresAt = 0;
+        state.phoneCompletion = '';
+      }
+      showSmsError(message + '。');
+      updateSmsUi();
+      phoneCompletionInput.focus();
+      return;
+    }
+
+    if (reason === 'SMS_CODE_FORMAT_INVALID') {
+      showSmsError(message + '。');
+      updateSmsUi();
+      smsCodeInput.focus();
+      return;
+    }
+
+    if (reason === 'SMS_CODE_INVALID') {
+      var suffix =
+        Number.isInteger(data.remainingAttempts)
+          ? '，还可尝试 ' + data.remainingAttempts + ' 次。'
+          : '。';
+      showSmsError(message + suffix);
+      smsCodeInput.value = '';
+      updateSmsUi();
+      smsCodeInput.focus();
+      return;
+    }
+
+    if (reason === 'SMS_SEND_FAILED') {
+      // 供应商明确拒绝时旧验证码也已经作废，不能继续展示验证码输入。
+      state.codeSent = false;
+      state.expiresAt = 0;
+      showSmsError(
+        message +
+          (retryAfterSeconds > 0
+            ? '，请在 ' + retryAfterSeconds + ' 秒后重试。'
+            : '。')
+      );
+      updateSmsUi();
+      return;
+    }
+
+    if (reason === 'SMS_SEND_RATE_LIMITED') {
+      showSmsError(message + '。');
+      updateSmsUi();
+      return;
+    }
+
+    if (
+      reason === 'SMS_AUTH_PAUSED' ||
+      reason === 'SMS_CHALLENGE_INVALID' ||
+      reason === 'SMS_CODE_EXPIRED' ||
+      reason === 'SMS_CODE_DESTROYED' ||
+      reason === 'SMS_USER_UNAVAILABLE' ||
+      reason === 'SMS_AUTH_DISABLED' ||
+      data.restartRequired === true
+    ) {
+      resetToCredentials(message);
+      return;
+    }
+
+    if (status === 429 && data.scope) {
+      showSmsError(message);
+      updateSmsUi();
+      return;
+    }
+
+    if (context === 'send' && status >= 500) {
+      // 服务端可能已经占用发送额度；避免用户点击后立即再次请求。
+      state.codeSent = false;
+      state.expiresAt = 0;
+      state.resendAt = Math.max(state.resendAt, Date.now() + 60 * 1000);
+    } else if (context === 'verify' && status >= 500) {
+      showSmsError(message + '。');
+      updateSmsUi();
+      return;
+    }
+
+    showSmsError(message);
+    updateSmsUi();
+  }
+
+  async function handleSendCode() {
+    if (state.step !== 'sms' || state.sending || state.verifying) {
+      return;
+    }
+
+    hideSmsError();
+    setSmsStatus('');
+
+    var completion = state.codeSent
+      ? state.phoneCompletion
+      : digitsOnly(phoneCompletionInput.value, MAX_PHONE_COMPLETION_LENGTH);
+    phoneCompletionInput.value = completion;
+
+    if (!/^\d{6}$/.test(completion)) {
+      showSmsError('请输入手机号中缺少的 6 位数字。');
+      phoneCompletionInput.focus();
+      return;
+    }
+
+    state.phoneCompletion = completion;
+    state.sending = true;
+    updateSmsUi();
+
+    try {
+      var response = await window.fetch('api/auth/sms/send-code', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          challengeId: state.challengeId,
+          phoneCompletion: completion,
+        }),
+      });
+      var payload = await readJson(response);
+      var data = (payload && payload.data) || {};
+
+      if (
+        response.ok &&
+        payload &&
+        payload.code === 200 &&
+        Number.isFinite(Number(data.expiresInSeconds))
+      ) {
+        state.codeSent = true;
+        state.expiresAt =
+          Date.now() + Math.max(0, Number(data.expiresInSeconds)) * 1000;
+        state.resendAt =
+          Date.now() + Math.max(0, Number(data.retryAfterSeconds) || 0) * 1000;
+        smsCodeInput.value = '';
+        setSmsStatus(
+          data.deliveryUnknown
+            ? '短信服务响应超时，请检查是否收到验证码，不要立即重复发送。'
+            : '验证码已发送，请查收。'
+        );
+        smsCodeInput.focus();
+        return;
+      }
+
+      handleSmsFailure(payload, response.status, 'send');
+    } catch (error) {
+      // 浏览器未收到服务端响应时，短信可能已经发出；此时显示验证码输入，
+      // 但先锁定重发 60 秒，避免重复调用。
+      state.codeSent = true;
+      state.expiresAt = Date.now() + 5 * 60 * 1000;
+      state.resendAt = Date.now() + 60 * 1000;
+      setSmsStatus(
+        '网络异常，发送结果未知，请检查是否收到短信；不要立即重复发送。'
+      );
+      smsCodeInput.focus();
+    } finally {
+      state.sending = false;
+      updateSmsUi();
+    }
+  }
+
+  async function handleVerify() {
+    if (
+      state.step !== 'sms' ||
+      state.sending ||
+      state.verifying ||
+      !state.codeSent
+    ) {
+      return;
+    }
+
+    hideSmsError();
+    var code = digitsOnly(smsCodeInput.value, MAX_CODE_LENGTH);
+    smsCodeInput.value = code;
+
+    if (!/^\d{4}$/.test(code)) {
+      showSmsError('请输入 4 位数字验证码。');
+      smsCodeInput.focus();
+      return;
+    }
+
+    state.verifying = true;
+    updateSmsUi();
+
+    try {
+      var response = await window.fetch('api/auth/sms/verify', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          challengeId: state.challengeId,
+          code: code,
+        }),
+      });
+      var payload = await readJson(response);
+
+      if (
+        response.ok &&
+        payload &&
+        payload.code === 200 &&
+        payload.data &&
+        payload.data.token
+      ) {
+        storeAuthAndRedirect(payload.data);
+        return;
+      }
+
+      if (payload && payload.data) {
+        handleSmsFailure(payload, response.status, 'verify');
+        return;
+      }
+
+      throw new Error((payload && payload.message) || '验证码认证失败，请稍后重试。');
+    } catch (error) {
+      showSmsError(
+        error && error.message
+          ? error.message
+          : '网络异常，未能完成验证，请稍后重试。'
+      );
+    } finally {
+      if (state.step === 'sms') {
+        state.verifying = false;
+        updateSmsUi();
+      }
+    }
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+
+    if (state.step === 'sms') {
+      if (state.codeSent) {
+        await handleVerify();
+      } else {
+        await handleSendCode();
+      }
+      return;
+    }
+
+    await handleCredentialLogin();
   }
 
   async function redirectIfAuthenticated() {
@@ -253,8 +738,26 @@
     }
 
     form.addEventListener('submit', handleSubmit);
-    userNameInput.addEventListener('input', hideError);
-    passwordInput.addEventListener('input', hideError);
+    userNameInput.addEventListener('input', hideCredentialError);
+    passwordInput.addEventListener('input', hideCredentialError);
+    phoneCompletionInput.addEventListener('input', function () {
+      phoneCompletionInput.value = digitsOnly(
+        phoneCompletionInput.value,
+        MAX_PHONE_COMPLETION_LENGTH
+      );
+      hideSmsError();
+    });
+    smsCodeInput.addEventListener('input', function () {
+      smsCodeInput.value = digitsOnly(
+        smsCodeInput.value,
+        MAX_CODE_LENGTH
+      );
+      hideSmsError();
+    });
+    sendCodeBtn.addEventListener('click', handleSendCode);
+    backToLoginBtn.addEventListener('click', function () {
+      resetToCredentials('');
+    });
     userNameInput.focus();
   }
 

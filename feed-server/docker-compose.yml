@@ -13,6 +13,12 @@ services:
       PORT: 3000
       UDP_PORT: 6113
       DATA_DIR: /app/data
+      SMS_AUTH_ENABLED: "${SMS_AUTH_ENABLED:-false}"
+      SMS_AUTH_CODE_TTL_MINUTES: "${SMS_AUTH_CODE_TTL_MINUTES:-5}"
+      SMS_AUTH_ACCESS_KEY_ID: "${SMS_AUTH_ACCESS_KEY_ID:-}"
+      SMS_AUTH_ACCESS_KEY_SECRET: "${SMS_AUTH_ACCESS_KEY_SECRET:-}"
+      SMS_AUTH_SIGN_NAME: "${SMS_AUTH_SIGN_NAME:-}"
+      SMS_AUTH_TEMPLATE_CODE: "${SMS_AUTH_TEMPLATE_CODE:-}"
       TZ: ${TZ:-Asia/Shanghai}
       # frpc 与容器同机，经 127.0.0.1:3000 连入，因此只信任回环；
       # 客户端真实 IP 由 Caddy 写入 X-Forwarded-For。

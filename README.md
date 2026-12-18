@@ -104,6 +104,7 @@ The central brain and the only long-running service.
 - **Weather service** — polls a QWeather-compatible API (`/v7/weather/now` and `/v7/weather/7d`) once an hour, tolerates compressed responses, and returns `{ now, daily3d, updateTime }`. Without configuration, `weatherData` is sent as `null`.
 - **Web UI** — Chinese tabbed interface: feeding overview with elapsed time and history, food records, the discovered feeding-client list, and a food-client list with delete actions. Colors follow the OS light/dark preference. Static assets and API calls use relative paths, so the UI can be served under a reverse-proxy subpath.
 - **Login protection** — 5 failed credential attempts from one IP within an hour block that IP for 2 hours; 20 failed attempts across all IPs within an hour block all logins for 2 hours. Failure counters and blocks are persisted to `data/login-guard.json` and reloaded on startup. Only new login requests are blocked (already-issued tokens keep working), and a successful login clears that IP's failure count. Thresholds can be tuned with `LOGIN_GUARD_*` variables, and `LOGIN_GUARD_DISABLED=1` turns the guard off for emergencies.
+- **SMS two-step login (optional)** — With the global switch enabled, a correct password only issues a short-lived pending challenge. The user completes the masked phone number, receives a locally generated 4-digit code through Alibaba Cloud `SendSmsVerifyCode`, and submits it before any login token is issued. Codes last 5 minutes, sends are limited to one per account and target phone per 60 seconds, and five wrong codes destroy the code. Ten SMS verification failures or ten wrong phone completions per account within a rolling hour each pause SMS authentication for 2 hours.
 
 **Stack**: Node.js 18+, Express 5, Docker (Node 20 Alpine).
 
@@ -263,6 +264,8 @@ docker compose up -d --build
 
 Weather is disabled in Docker by default; add the `WEATHER_*` variables to the `environment:` block of `docker-compose.yml` to enable it.
 
+To enable SMS login in Docker, fill in `.env.dev` and run `docker compose --env-file .env.dev up -d --build`; the Compose file passes the `SMS_AUTH_*` variables into the container. You can also export those variables in the deployment environment. `.env.dev` is ignored by Git; never commit real AccessKeys.
+
 The container uses host networking (`network_mode: host`), so no port mappings are declared: the service listens directly on the host's `3000` (HTTP) and `6113` (UDP). If the host firewall is enabled, allow those ports yourself, and prefer limiting them to loopback and the LAN rather than the public internet.
 
 ### 2. Prepare the gateway SD card
@@ -332,6 +335,12 @@ Open the web UI and log in to view feeding records, feeding clients, and food cl
 | `LOGIN_GUARD_GLOBAL_FAILURE_LIMIT` | `20` | Failed attempts allowed across all IPs within the window |
 | `LOGIN_GUARD_GLOBAL_FAILURE_WINDOW_MS` | `3600000` | Global failure counting window in milliseconds |
 | `LOGIN_GUARD_GLOBAL_BLOCK_MS` | `7200000` | Global block duration in milliseconds |
+| `SMS_AUTH_ENABLED` | `false` | Global login SMS two-step switch; `1`/`true`/`yes`/`on` enables it. Startup fails if required SMS settings are missing |
+| `SMS_AUTH_CODE_TTL_MINUTES` | `5` | Positive integer validity period in minutes; passed both to Alibaba Cloud `ValidTime` and the template `min` variable |
+| `SMS_AUTH_ACCESS_KEY_ID` | empty | Alibaba Cloud RAM AccessKey ID; grant only `dypns:SendSmsVerifyCode` where possible |
+| `SMS_AUTH_ACCESS_KEY_SECRET` | empty | Alibaba Cloud AccessKey Secret; keep it in uncommitted environment variables only |
+| `SMS_AUTH_SIGN_NAME` | empty | Enabled SMS signature name from the Phone Number Verification Service console |
+| `SMS_AUTH_TEMPLATE_CODE` | empty | Approved verification-code template code paired with the signature |
 | `WEATHER_API_BASE_URL` | empty | QWeather-compatible API base URL; weather is disabled when empty |
 | `WEATHER_API_KEY` | empty | API key |
 | `WEATHER_LOCATION_ID` | empty | Location ID (`WEATHER_LOCATION` is accepted as an alias) |
@@ -359,6 +368,8 @@ Open the web UI and log in to view feeding records, feeding clients, and food cl
 | `GET` | `/api/clients` | Discovered devices with heartbeat/update times and online flag; requires an admin-type role |
 | `GET` | `/api/auth/public-key` | PEM public key used to encrypt the login password |
 | `POST` | `/api/auth/login` | Submit `{ "userName", "password": "<RSA-OAEP ciphertext>" }`; returns a Bearer token, or 429 with `Retry-After` and remaining seconds while blocked |
+| `POST` | `/api/auth/sms/send-code` | Submit `{ "challengeId", "phoneCompletion": "middle six digits" }`; the server sends to the account's registered phone via Alibaba Cloud `SendSmsVerifyCode` |
+| `POST` | `/api/auth/sms/verify` | Submit `{ "challengeId", "code": "four digits" }`; success returns the same token payload as ordinary login |
 | `GET` | `/api/auth/me` | Current logged-in user |
 | `POST` | `/api/auth/logout` | Revoke the current token |
 | `GET` | `/api/foods` | Food list; `pageIndex` defaults to 0, `pageSize` to 7, sorted by date descending; roles 1/4/5 |
@@ -373,7 +384,7 @@ Open the web UI and log in to view feeding records, feeding clients, and food cl
 | `DELETE` | `/api/foodClients/{chipId}` | Soft-delete a food client and revoke its token; roles 1/5 |
 | `GET` | `/api/foodClients/recentFoods` | Client reads recent food with `chipId` and `firmwareVersion`; returns `serverTime` plus 15 days (today ±7); client token in the header; roles 1/4/5 |
 
-All responses use `code`/`data`; the server also keeps a legacy `messagge` field (note the spelling). Food endpoints use the correctly spelled `message` field. Example:
+All responses use `code`/`data`. Legacy success responses such as ordinary login still carry `messagge` (note the spelling); SMS-auth endpoints and error responses use the correctly spelled `message` field, as do food endpoints. Example:
 
 ```json
 {
@@ -404,6 +415,18 @@ The web login page is `/login.html`. It first fetches `/api/auth/public-key`, en
 - Accounts live in `data/users.json`. Roles: 1 administrator, 2 feed user, 3 feed admin, 4 food user, 5 food admin.
 - Default accounts: `admin` (roles `[1,2,3,4,5]`, password `admin`) and `mom` (roles `[2,4]`, password `mom`). Replace the default passwords before deployment; there is no password-change API yet, so update the scrypt hash in `data/users.json` directly.
 - An existing Docker data volume does not gain `users.json` automatically. When upgrading, copy `data/users.json` into the volume (or recreate the volume), otherwise no account can log in.
+
+#### Optional SMS verification login
+
+With `SMS_AUTH_ENABLED=true`, every account must complete SMS verification after the password check passes. Each `data/users.json` record has a `phone` field holding a normalized 11-digit mainland-China number; clients only receive a masked value such as `186******59`. Missing or invalid phone numbers fail closed and never fall back to password-only login. The user fills the six missing middle digits, but the server always sends to the registered number rather than accepting a recipient from the client.
+
+- A correct password with SMS verification pending returns HTTP 202, `code: 20201`, and `data: { twoFactorRequired: true, challengeId, maskedPhone }`. There is no token and `lastLogin` is unchanged until verification succeeds; only then does the server issue the existing token payload and clear the IP's password-failure count.
+- Codes are generated with a cryptographically secure random source, always four digits including leading zeros, and only an HMAC digest is kept in memory. `SendSmsVerifyCode` receives the concrete code in `TemplateParam` (not `##code##`); `CheckSmsVerifyCode` is not called. The template must expose the `code` and `min` variables. Alibaba Cloud is only the delivery channel.
+- Codes expire after the configured minutes, by default 5, measured by server time from the send attempt. A new login or resend invalidates the old code. Each account and target phone pair can call the Alibaba send API at most once per 60 seconds; failed or timed-out calls still consume the interval. `Retry-After` and `data.retryAfterSeconds` report the remaining wait.
+- Five wrong attempts destroy both the code and the pending flow; password authentication must start over. Malformed input does not consume an attempt, and a correct code can be consumed only once. Error `data.reason` values include `SMS_CODE_INVALID` (with `remainingAttempts`), `SMS_CODE_DESTROYED`, and `SMS_CODE_EXPIRED`.
+- Anti-abuse counters are per account across all source IPs. Ten failed SMS verifications in a rolling hour or ten wrong phone completions in a rolling hour separately pause SMS authentication for 2 hours and invalidate the current pending flow. Even a new password login cannot create a new SMS flow during the pause; responses use HTTP 429, `Retry-After`, `data.reason: SMS_AUTH_PAUSED`, and about 7200 remaining seconds.
+- A definite Alibaba rejection destroys the current code and returns HTTP 502 / `SMS_SEND_FAILED`. Ambiguous timeouts are not retried automatically and keep the code until expiry; the send response sets `data.deliveryUnknown: true` and the page warns against immediate resends. Never log or return AccessKeys, full phone numbers, or codes.
+- Pending challenges, counters, and codes are held in single-process memory. Restarting or using multiple instances discards pending logins; use shared storage before scaling out. Docker must receive `SMS_AUTH_*` from the environment or `docker compose --env-file .env.dev`; `.env.dev` is not baked into the image.
 
 ### Food data
 

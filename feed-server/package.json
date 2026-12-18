@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node server.js",
     "start:dev": "dotenv -e .env.dev -- npm run start",
-    "docker:build": "node scripts/build-docker.js"
+    "docker:build": "node scripts/build-docker.js",
+    "test": "node --test"
   },
   "keywords": [],
   "author": "",
@@ -16,6 +17,8 @@
     "dotenv-cli": "^8.0.0"
   },
   "dependencies": {
+    "@alicloud/dypnsapi20170525": "^3.0.0",
+    "@alicloud/openapi-core": "^1.0.11",
     "express": "^5.2.1",
     "helmet": "^8.3.1",
     "jsencrypt": "^3.5.4",

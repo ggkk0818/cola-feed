@@ -135,9 +135,12 @@ class AuthService {
     }
   }
 
-  login(options) {
-    const { userName, encryptedPassword, channel = DEFAULT_TOKEN_CHANNEL } =
-      options || {};
+  /**
+   * 只校验用户名和密码，不创建会话、不更新最后登录时间。两步验证开启时，
+  * 登录路由会先取得用户，再等待短信验证码认证成功后才完成登录。
+  */
+  verifyCredentials(options) {
+    const { userName, encryptedPassword } = options || {};
 
     const normalizedUserName =
       typeof userName === 'string' ? userName.trim() : '';
@@ -154,8 +157,22 @@ class AuthService {
       throw new AuthError('用户名或密码错误', 401, 'INVALID_CREDENTIALS');
     }
 
+    return user;
+  }
+
+  /**
+   * 在身份认证全部完成后签发会话并记录最后登录时间。
+   * 普通登录在密码校验成功后调用；短信两步验证在验证码认证成功后调用。
+   */
+  completeLogin(user, channel = DEFAULT_TOKEN_CHANNEL) {
     this.userService.updateLastLogin(user);
     return this.createSession(user, channel);
+  }
+
+  login(options) {
+    const { channel = DEFAULT_TOKEN_CHANNEL } = options || {};
+    const user = this.verifyCredentials(options);
+    return this.completeLogin(user, channel);
   }
 
   /**

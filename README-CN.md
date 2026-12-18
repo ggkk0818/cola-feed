@@ -104,6 +104,7 @@ cola-feed/
 - **Weather 服务** — 每小时请求一次 QWeather 兼容接口（`/v7/weather/now` 与 `/v7/weather/7d`），自动处理压缩响应，输出 `{ now, daily3d, updateTime }`；未配置时下发 `weatherData: null`。
 - **Web 界面** — 中文标签页：喂奶概览（已过时间与历史记录）、辅食记录、喂奶客户端列表和辅食客户端列表（支持删除）；配色跟随系统明暗模式。静态资源与接口使用相对路径，可部署在反向代理子目录下。
 - **登录保护** — 单个 IP 1 小时内 5 次用户名或密码错误会封禁该 IP 2 小时；所有 IP 1 小时内累计 20 次失败会暂停所有登录 2 小时。失败计数与封禁记录保存在 `data/login-guard.json`，重启后自动恢复；只拦截新的登录请求，已签发的 token 不受影响，一次成功登录会清除该 IP 的失败计数。阈值可用 `LOGIN_GUARD_*` 环境变量调整，`LOGIN_GUARD_DISABLED=1` 可应急关闭。
+- **登录短信两步验证** — 可选全局开关。开启后，密码正确只签发一次性待认证凭据，用户还需补全手机号、接收阿里云 `SendSmsVerifyCode` 短信并提交 4 位验证码，全部通过后才返回登录 token。验证码由 feed-server 生成并在本地校验，5 分钟有效，同一账号及目标手机号每 60 秒最多发送一次，错误 5 次立即销毁；短信认证失败和手机号补全失败分别按账号统计，1 小时内达到 10 次暂停短信认证 2 小时。
 
 **技术栈**：Node.js 18+、Express 5、Docker（Node 20 Alpine）。
 
@@ -263,6 +264,8 @@ docker compose up -d --build
 
 Docker 部署默认不启用天气；如需启用，请在 `docker-compose.yml` 的 `environment:` 中补充 `WEATHER_*` 变量。
 
+如需在 Docker 中启用登录短信验证，可填写 `.env.dev` 后使用 `docker compose --env-file .env.dev up -d --build`；Compose 会读取其中的 `SMS_AUTH_*` 变量并注入容器。也可以直接由部署环境导出同名变量。`.env.dev` 被 Git 忽略，不要提交真实 AccessKey。
+
 容器使用 host 网络（`network_mode: host`），因此不再声明端口映射，服务直接监听宿主机的 `3000`（HTTP）与 `6113`（UDP）。如果宿主机启用了防火墙，需要自行放行这两个端口，并建议只允许本机与局域网访问，不要对公网开放。
 
 ### 2. 准备网关 SD 卡
@@ -332,6 +335,12 @@ pio run -t upload
 | `LOGIN_GUARD_GLOBAL_FAILURE_LIMIT` | `20` | 所有 IP 在统计窗口内累计允许的失败次数 |
 | `LOGIN_GUARD_GLOBAL_FAILURE_WINDOW_MS` | `3600000` | 全局失败统计窗口（毫秒） |
 | `LOGIN_GUARD_GLOBAL_BLOCK_MS` | `7200000` | 全局封禁时长（毫秒） |
+| `SMS_AUTH_ENABLED` | `false` | 全局登录短信两步验证开关；设为 `1`/`true`/`yes`/`on` 时开启，开启后缺少下列必填配置会使服务启动失败 |
+| `SMS_AUTH_CODE_TTL_MINUTES` | `5` | 验证码有效分钟数，必须为正整数；同值传给阿里云 `ValidTime` 和短信模板的 `min` 变量 |
+| `SMS_AUTH_ACCESS_KEY_ID` | 空 | 阿里云 RAM AccessKey ID，建议只授予 `dypns:SendSmsVerifyCode` |
+| `SMS_AUTH_ACCESS_KEY_SECRET` | 空 | 阿里云 AccessKey Secret，仅保存在未提交的环境变量中 |
+| `SMS_AUTH_SIGN_NAME` | 空 | 号码认证服务控制台可用的短信签名名称 |
+| `SMS_AUTH_TEMPLATE_CODE` | 空 | 与签名配套的已审核验证码模板编号 |
 | `WEATHER_API_BASE_URL` | 空 | QWeather 兼容接口地址；为空时关闭天气功能 |
 | `WEATHER_API_KEY` | 空 | 接口密钥 |
 | `WEATHER_LOCATION_ID` | 空 | 地区 ID（也接受 `WEATHER_LOCATION` 作为别名） |
@@ -359,6 +368,8 @@ pio run -t upload
 | `GET` | `/api/clients` | 已发现设备及其心跳/更新时间、在线状态；需要管理员类角色 |
 | `GET` | `/api/auth/public-key` | 获取登录密码加密用的 PEM 公钥 |
 | `POST` | `/api/auth/login` | 提交 `{ "userName", "password": "<RSA-OAEP 密文>" }`，成功返回 Bearer token；触发登录保护时返回 429、`Retry-After` 和剩余秒数 |
+| `POST` | `/api/auth/sms/send-code` | 提交 `{ "challengeId", "phoneCompletion": "手机号中间 6 位" }`，由服务端向该账号登记的完整手机号调用阿里云 `SendSmsVerifyCode` |
+| `POST` | `/api/auth/sms/verify` | 提交 `{ "challengeId", "code": "4 位验证码" }`；成功返回与普通登录相同的 token 数据 |
 | `GET` | `/api/auth/me` | 获取当前登录用户信息 |
 | `POST` | `/api/auth/logout` | 注销当前 token |
 | `GET` | `/api/foods` | 辅食列表，`pageIndex` 默认 0、`pageSize` 默认 7，按日期倒序；需要角色 1/4/5 |
@@ -373,7 +384,7 @@ pio run -t upload
 | `DELETE` | `/api/foodClients/{chipId}` | 逻辑删除辅食客户端并吊销其 token；需要角色 1/5 |
 | `GET` | `/api/foodClients/recentFoods` | 客户端获取最近辅食：`chipId`、`firmwareVersion`；返回 `serverTime` 与当天前后各 7 天共 15 天数据；请求头使用客户端 token，需要角色 1/4/5 |
 
-响应统一使用 `code`/`data`，并附带历史遗留的 `messagge` 字段（注意拼写）。辅食相关接口使用标准的 `message` 字段。示例：
+响应统一使用 `code`/`data`；普通登录等历史成功响应仍附带 `messagge` 字段（注意拼写），短信认证接口和错误响应使用标准的 `message` 字段。辅食相关接口也使用 `message`。示例：
 
 ```json
 {
@@ -404,6 +415,18 @@ Web 登录页为 `/login.html`。页面先请求 `/api/auth/public-key`，再使
 - 账号保存在 `data/users.json`，角色枚举：1 管理员、2 喂奶用户、3 喂奶管理员、4 辅食用户、5 辅食管理员。
 - 默认账号：`admin`（roles `[1,2,3,4,5]`，密码 `admin`）、`mom`（roles `[2,4]`，密码 `mom`）。上线前请替换默认密码；当前未提供修改密码接口，可生成新的 scrypt 哈希后更新 `data/users.json`。
 - 已有 Docker 数据卷不会自动获得 `users.json`；升级时请将仓库中的 `data/users.json` 复制进数据卷（或重建数据卷），否则没有账号可登录。
+
+#### 登录短信验证码认证（可选）
+
+`SMS_AUTH_ENABLED=true` 时，所有账号在密码校验通过后都必须完成短信认证。`data/users.json` 的用户记录使用 `phone` 字段保存中国大陆 11 位完整手机号；接口只返回形如 `186******59` 的脱敏值。手机号缺失或无效的账号不能登录，也不会退回普通登录；开关关闭时行为与原来一致。用户需要填写脱敏号码中间缺少的 6 位数字，服务端核对后始终向账号登记的手机号发码，不接受客户端指定收件号码。
+
+- `POST /api/auth/login` 密码正确但尚未完成短信认证时返回 HTTP 202、`code: 20201` 和 `data: { twoFactorRequired: true, challengeId, maskedPhone }`，响应中没有 token，也不更新 `lastLogin`。短信认证成功后才签发原来的 token 数据并清除该 IP 的密码失败计数。
+- 验证码由 feed-server 使用密码学安全随机数生成，固定 4 位数字（保留前导零），内存中只保存 HMAC 摘要；`SendSmsVerifyCode` 的 `TemplateParam` 传入具体验证码，不使用 `##code##`，也不调用 `CheckSmsVerifyCode`。阿里云只负责发短信，模板变量需为 `code` 和 `min`。
+- 验证码自发起短信调用时起默认 5 分钟后过期，以服务端时间为准；重新登录或重新发码会作废旧验证码。同一账号及目标手机号 60 秒内只能调用一次阿里云发送接口，调用失败或超时也占用额度；响应通过 `Retry-After` 和 `data.retryAfterSeconds` 返回剩余等待秒数。
+- 验证码最多核对 5 次：第 5 次错误立即销毁验证码和待认证流程，必须重新输入用户名和密码。格式错误的验证码不消耗次数；成功的验证码只能消费一次。错误响应 `data.reason` 包括 `SMS_CODE_INVALID`（附 `remainingAttempts`）、`SMS_CODE_DESTROYED`、`SMS_CODE_EXPIRED` 等。
+- 防暴力尝试按账号统计，不区分来源 IP：短信验证码 1 小时滑动窗口内失败 10 次，或补全手机号 1 小时内错误 10 次，都会暂停该账号的短信认证 2 小时并作废当前待认证流程。暂停期间重新登录也无法新建短信认证流程，接口返回 HTTP 429、`Retry-After`、`data.reason: SMS_AUTH_PAUSED` 和约 7200 秒的剩余时间。两类失败分开计数。
+- 阿里云明确拒绝发送时销毁本次验证码并返回 HTTP 502 / `SMS_SEND_FAILED`；网络超时等无法确认是否送达时不自动重试，验证码保留到过期，响应 `data.deliveryUnknown: true`，前端提示用户不要立即重复发送。切勿记录或返回 AccessKey、完整手机号或验证码。
+- 以上验证码、失败计数和待认证流程保存在单进程内存中，服务重启或部署多个实例时需要重新登录；多个实例应改用共享存储。Docker 运行时需通过环境变量或 `docker compose --env-file .env.dev` 传入 `SMS_AUTH_*`，构建镜像不会包含 `.env.dev`。
 
 ### 辅食数据
 

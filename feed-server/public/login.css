@@ -42,6 +42,17 @@
   gap: 16px;
 }
 
+.login-step {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.login-step[hidden],
+.sms-code-section[hidden] {
+  display: none;
+}
+
 .login-field {
   display: flex;
   flex-direction: column;
@@ -73,6 +84,123 @@
 .login-field input:focus {
   border-color: var(--primary);
   box-shadow: 0 0 0 3px rgb(15 118 110 / 14%);
+}
+
+.login-field input:disabled {
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+
+.sms-step-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sms-step-heading h2 {
+  margin: 0;
+  font-size: 19px;
+}
+
+.sms-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.phone-completion {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 12px;
+  border: 1px solid var(--chip-border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 1.1rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.phone-completion:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgb(15 118 110 / 14%);
+}
+
+.phone-completion > span {
+  flex: none;
+  min-width: 2.2em;
+  text-align: center;
+  user-select: none;
+}
+
+.login-field .phone-completion input {
+  flex: 1 1 auto;
+  width: 8em;
+  min-width: 0;
+  padding: 11px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  font-size: inherit;
+  letter-spacing: 0.18em;
+  text-align: center;
+}
+
+.login-field .phone-completion input:focus {
+  box-shadow: none;
+}
+
+.login-field .phone-completion input::placeholder {
+  font-size: 13px;
+  letter-spacing: normal;
+}
+
+.sms-code-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.login-field .sms-code-input {
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.35em;
+  text-align: center;
+}
+
+.login-field .sms-code-input::placeholder {
+  font-size: 13px;
+  letter-spacing: normal;
+}
+
+.sms-meta {
+  min-height: 1.5em;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sms-status {
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: rgb(15 118 110 / 10%);
+  color: var(--primary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.sms-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .login-error {
@@ -112,6 +240,16 @@
 .login-btn:disabled {
   cursor: not-allowed;
   opacity: 0.65;
+}
+
+.login-btn-secondary {
+  background: var(--surface);
+  border: 1px solid var(--chip-border);
+  color: var(--text);
+}
+
+.login-btn-secondary:hover:not(:disabled) {
+  background: var(--chip-bg, var(--surface));
 }
 
 @keyframes login-rise-in {

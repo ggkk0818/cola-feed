@@ -7,6 +7,8 @@ const { WeatherService } = require('./src/services/weatherService');
 const { UserService } = require('./src/services/userService');
 const { AuthService } = require('./src/services/authService');
 const { LoginGuardService } = require('./src/services/loginGuardService');
+const { SmsAuthService } = require('./src/services/smsAuthService');
+const { AliyunSmsVerifySender } = require('./src/services/aliyunSmsVerifySender');
 const { FoodService } = require('./src/services/foodService');
 const { FoodClientService } = require('./src/services/foodClientService');
 const { loadConfig } = require('./src/config/appConfig');
@@ -17,7 +19,15 @@ const { createFoodClientRouter } = require('./src/routes/foodClientRoutes');
 
 const app = express();
 const config = loadConfig();
-const { port, udpPort, dataDir, weather, trustProxy, loginGuard } = config;
+const {
+  port,
+  udpPort,
+  dataDir,
+  weather,
+  trustProxy,
+  loginGuard,
+  smsAuth,
+} = config;
 
 // 经 Caddy/frp 等反向代理访问时，真实客户端 IP 由 X-Forwarded-For 携带。
 // 只有信任代理地址后，Express 的 req.ip 才会采用它（配置项见 TRUST_PROXY）。
@@ -56,6 +66,14 @@ const clientService = new ClientService({
 const userService = new UserService({ dataDir });
 const authService = new AuthService({ userService });
 const loginGuardService = new LoginGuardService({ dataDir, ...loginGuard });
+const smsVerifySender = smsAuth.enabled
+  ? new AliyunSmsVerifySender(smsAuth)
+  : null;
+const smsAuthService = new SmsAuthService({
+  enabled: smsAuth.enabled,
+  codeTtlMinutes: smsAuth.codeTtlMinutes,
+  sender: smsVerifySender,
+});
 const foodService = new FoodService({ dataDir });
 const foodClientService = new FoodClientService({
   dataDir,
@@ -78,7 +96,15 @@ if (loginGuard.disabled) {
 }
 
 app.use(express.json());
-app.use('/api/auth', createAuthRouter({ authService, loginGuardService }));
+app.use(
+  '/api/auth',
+  createAuthRouter({
+    authService,
+    loginGuardService,
+    smsAuthService,
+    userService,
+  })
+);
 app.use('/api', createApiRouter({ feedService, clientService, authService }));
 // 辅食客户端路由先于辅食路由挂载，避免后者的 router 级鉴权
 // 先于客户端路由执行。

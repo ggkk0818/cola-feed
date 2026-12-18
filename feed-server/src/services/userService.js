@@ -3,6 +3,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { formatDateTime, parseDateTime } = require('../utils/dateTime');
 const { ROLE_VALUES } = require('../auth/roles');
+const { normalizeChinaMobile } = require('../utils/phone');
 
 const USER_NAME_MAX_LENGTH = 64;
 const USER_ID_PATTERN = /^[0-9a-f]{32}$/;
@@ -81,6 +82,9 @@ class UserService {
         id,
         userName,
         password: typeof user.password === 'string' ? user.password : '',
+        // 只保存规范化后的完整号码；缺失或无效时保存空字符串。启用短信
+        // 认证后，这类账号不能跳过短信步骤，只能由管理员补全号码。
+        phone: normalizeChinaMobile(user.phone),
         roles,
         lastLogin: lastLoginDate ? formatDateTime(lastLoginDate) : '',
       });

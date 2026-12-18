@@ -52,6 +52,47 @@ function parseTrustProxy(value, defaultValue = DEFAULT_TRUST_PROXY) {
   return raw;
 }
 
+function loadSmsAuthConfig() {
+  const enabled = parseBooleanFlag(process.env.SMS_AUTH_ENABLED);
+  const rawTtlMinutes = process.env.SMS_AUTH_CODE_TTL_MINUTES;
+  let codeTtlMinutes = 5;
+
+  if (rawTtlMinutes !== undefined && rawTtlMinutes.trim() !== '') {
+    codeTtlMinutes = Number(rawTtlMinutes);
+    if (!Number.isInteger(codeTtlMinutes) || codeTtlMinutes <= 0) {
+      throw new Error('SMS_AUTH_CODE_TTL_MINUTES 必须是正整数');
+    }
+  }
+
+  const config = {
+    enabled,
+    codeTtlMinutes,
+    accessKeyId: (process.env.SMS_AUTH_ACCESS_KEY_ID || '').trim(),
+    accessKeySecret: (process.env.SMS_AUTH_ACCESS_KEY_SECRET || '').trim(),
+    signName: (process.env.SMS_AUTH_SIGN_NAME || '').trim(),
+    templateCode: (process.env.SMS_AUTH_TEMPLATE_CODE || '').trim(),
+  };
+
+  if (enabled) {
+    const missing = [
+      ['SMS_AUTH_ACCESS_KEY_ID', config.accessKeyId],
+      ['SMS_AUTH_ACCESS_KEY_SECRET', config.accessKeySecret],
+      ['SMS_AUTH_SIGN_NAME', config.signName],
+      ['SMS_AUTH_TEMPLATE_CODE', config.templateCode],
+    ]
+      .filter(([, value]) => !value)
+      .map(([name]) => name);
+
+    if (missing.length > 0) {
+      throw new Error(
+        `SMS_AUTH_ENABLED 已开启，但缺少配置：${missing.join('、')}`
+      );
+    }
+  }
+
+  return config;
+}
+
 function loadConfig() {
   return {
     port: parseNumber(process.env.PORT, 3000),
@@ -96,6 +137,7 @@ function loadConfig() {
       refreshIntervalMs: parseNumber(process.env.WEATHER_REFRESH_INTERVAL_MS, 60 * 60 * 1000),
       requestTimeoutMs: parseNumber(process.env.WEATHER_REQUEST_TIMEOUT_MS, 5000),
     },
+    smsAuth: loadSmsAuthConfig(),
   };
 }
 
@@ -103,4 +145,5 @@ module.exports = {
   loadConfig,
   parseTrustProxy,
   DEFAULT_TRUST_PROXY,
+  loadSmsAuthConfig,
 };
